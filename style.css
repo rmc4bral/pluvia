@@ -75,6 +75,11 @@ a{color:var(--acc);text-decoration:none}
 .sync{display:inline-flex;align-items:center;gap:8px;color:var(--mut);font-size:var(--f1);margin-right:8px;white-space:nowrap}
 .sync i{width:7px;height:7px;border-radius:50%;background:var(--dim)}
 .sync.ok i{background:var(--ok)}.sync.loc i{background:var(--amb)}.sync.err i{background:var(--err)}.sync.sav i{background:var(--acc);animation:pul 1s infinite}
+.tip-b{position:relative}
+.tip-b::after{content:attr(data-tip);position:absolute;top:calc(100% + 8px);right:0;transform:translateY(-4px);opacity:0;pointer-events:none;white-space:nowrap;padding:8px 12px;border-radius:var(--r);background:var(--glass-f);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid var(--line2);color:var(--ink);font-size:var(--f2);font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.4);transition:opacity .16s,transform .16s;z-index:1600}
+.tip-b:hover::after,.tip-b:focus-visible::after{opacity:1;transform:none}
+@media (hover:none){.tip-b::after{display:none}}
+.btn-t.ref{width:36px;padding:0;justify-content:center}
 .ver{display:inline-flex;align-items:center;height:32px;padding:0 8px;margin-left:4px;border-radius:var(--r);color:var(--dim);font-size:var(--f1)}
 .ver:hover{background:var(--hov);color:var(--ink)}
 .nueva{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;margin-left:6px;border-radius:var(--r);background:var(--acc);color:#04121f;font-size:var(--f2);font-weight:500;white-space:nowrap;animation:brillo 2.4s ease-in-out infinite}

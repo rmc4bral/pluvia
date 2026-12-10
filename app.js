@@ -1,9 +1,9 @@
-/* Pluvia v1.08 · Registro de lluvias por pluviómetro
+/* Pluvia v1.09 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.08';
+const VERSION = '1.09';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1290,6 +1290,7 @@ async function buscarVersion(manual) {
       const nueva = verRemota !== v;
       verRemota = v; notasRemotas = String(j.notas || '');
       const b = $('#nuevaVer'); b.hidden = false; b.querySelector('b').textContent = 'v' + v;
+      $('#refBtn').hidden = true;
       b.title = notasRemotas ? `Novedades: ${notasRemotas}` : 'Hay una nueva versión disponible';
       if (nueva || manual) toast(`Hay una nueva versión disponible (v${v}). Tocá «Actualizar» arriba.`);
     } else if (manual) toast(`Tenés la última versión (v${VERSION})`, 'ok');
@@ -1325,7 +1326,7 @@ async function iniciar() {
   if (ui.uiv >= 4 && ['isoyetas', 'radio', 'sectores', 'lotes', 'contorno'].includes(ui.capa)) S.capa = ui.capa;
   if (['none', 'goes', 'imerg'].includes(ui.sat)) S.sat = ui.sat;
   if (ui.clima && (ui.clima === 'gps' || DB.campos.some(c => c.id === ui.clima))) S.climaFuente = ui.clima;
-  $('#verBtn span').textContent = 'v' + VERSION; $('#pieVer').textContent = 'Pluvia v' + VERSION;
+  $('#verBtn span').textContent = 'v' + VERSION; $('#refBtn').dataset.tip = `Actualizar página · v${VERSION}`; $('#pieVer').textContent = 'Pluvia v' + VERSION;
   refrescar(); ajustar(); capaSatelite(); clima();
   setTimeout(() => buscarVersion(false), 2500);
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));

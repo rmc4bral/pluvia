@@ -1,4 +1,4 @@
 {
-  "version": "1.08",
-  "notas": "Isoyetas rehechas: borde según el campo, bandas sin superposición y curvas suaves."
+  "version": "1.09",
+  "notas": "Botón de actualizar página siempre visible arriba."
 }

@@ -1,0 +1,1112 @@
+/* Pluvia v1.01 · Registro de lluvias por pluviómetro
+   Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
+   clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
+(() => {
+'use strict';
+
+/* ================= utilidades ================= */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
+const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const hoy = () => ymd(new Date());
+const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const M3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const D3 = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const nf1 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+const nf0 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
+const fmm = v => nf1.format(Math.round((v || 0) * 10) / 10);
+const fha = v => nf0.format(v || 0);
+const txDia = s => { const d = parse(s); return `${D3[d.getDay()]} ${d.getDate()} ${M3[d.getMonth()]}`; };
+const txFecha = s => { const d = parse(s); return `${d.getDate()} ${M3[d.getMonth()]} ${d.getFullYear()}`; };
+const diasEntre = (a, b) => Math.round((parse(b) - parse(a)) / 864e5) + 1;
+const menosAnio = s => { const d = parse(s); const x = new Date(d.getFullYear() - 1, d.getMonth(), d.getDate()); if (x.getMonth() !== d.getMonth()) x.setDate(0); return ymd(x); };
+const distM = (a, b) => { const R = 6371000, r = Math.PI / 180; const dl = (b[1] - a[1]) * r, dg = (b[0] - a[0]) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(dg / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+const ls = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* nada */ } }
+};
+const seguro = f => { try { return f(); } catch (e) { return null; } };
+const fc = (...a) => turf.featureCollection(a);
+const movil = () => window.matchMedia('(max-width:760px)').matches;
+
+/* ================= estado ================= */
+const LS_DATOS = 'pluvia.datos.v1', LS_CLAVE = 'pluvia.clave', LS_UI = 'pluvia.ui.v1', LS_PEND = 'pluvia.pendiente';
+let DB = vacio();
+const S = {
+  campoId: null, sel: null, edit: false, tool: null, dibujo: [],
+  periodo: { tipo: 'mes', ancla: hoy(), desde: null, hasta: null },
+  serie: 'campo', capa: 'sectores', sat: 'none', ver: { lotes: true, nombres: true, kml: true }, climaFuente: 'gps', geo: null,
+  fFecha: hoy(), fMM: '', fObs: ''
+};
+let geoVer = 0, regVer = 0;
+
+function vacio() { return { version: 1, rev: 0, campos: [], pluvios: [], registros: [], borrados: [] }; }
+function norm(j) {
+  const d = vacio();
+  if (!j || typeof j !== 'object') return d;
+  const arr = v => Array.isArray(v) ? v : [];
+  const anillo = r => arr(r).map(p => [+p[0], +p[1]]).filter(p => isFinite(p[0]) && isFinite(p[1]));
+  d.rev = +j.rev || 0;
+  d.campos = arr(j.campos).filter(c => c && c.id).map(c => ({
+    id: String(c.id), nombre: String(c.nombre || 'Campo'), demo: !!c.demo,
+    perimetro: arr(c.perimetro).map(anillo).filter(r => r.length >= 4),
+    lineas: arr(c.lineas).map(anillo).filter(r => r.length >= 2),
+    lotes: arr(c.lotes).map(l => ({ id: String(l && l.id || uid()), nombre: String(l && l.nombre || ''), ring: anillo(l && l.ring) })).filter(l => l.ring.length >= 4)
+  }));
+  d.pluvios = arr(j.pluvios).filter(p => p && p.id && isFinite(p.lat) && isFinite(p.lng)).map(p => {
+    const a = anillo(p.area);
+    return { id: String(p.id), campoId: String(p.campoId), nombre: String(p.nombre || 'Pluviómetro'), lat: +p.lat, lng: +p.lng, area: a.length >= 4 ? a : null };
+  });
+  d.registros = arr(j.registros).filter(r => r && r.id && r.pluvioId && /^\d{4}-\d{2}-\d{2}$/.test(r.fecha) && isFinite(r.mm))
+    .map(r => ({ id: String(r.id), pluvioId: String(r.pluvioId), fecha: r.fecha, mm: +r.mm, obs: String(r.obs || ''), ts: +r.ts || 0 }));
+  d.borrados = arr(j.borrados).map(String).slice(-6000);
+  return d;
+}
+
+/* ================= guardado (servidor + copia local) ================= */
+let servidor = false, tGuardar = null, guardando = false, pendiente = false;
+const hdr = () => { const h = { 'Content-Type': 'application/json' }; const k = ls.get(LS_CLAVE); if (k) h['X-Clave'] = k; return h; };
+const api = (accion, cuerpo) => fetch('api.php?accion=' + accion, { method: cuerpo ? 'POST' : 'GET', headers: hdr(), body: cuerpo ? JSON.stringify(cuerpo) : undefined, cache: 'no-store' });
+function setSync(clase, txt) { const s = $('#sync'); s.className = 'sync ' + clase; s.lastElementChild.textContent = txt; s.title = txt; }
+
+async function cargar() {
+  if (location.protocol.startsWith('http')) {
+    for (let i = 0; i < 3; i++) {
+      try {
+        const r = await api('leer');
+        if (r.status === 401) {
+          const k = await pedirTexto('Clave de acceso', 'Clave', '', 'password', 'Ingresá la clave configurada en api.php.');
+          if (k === null) break;
+          ls.set(LS_CLAVE, k); continue;
+        }
+        if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
+          const j = await r.json(); servidor = true;
+          if (!j.vacio) DB = norm(j);
+        }
+      } catch (e) { /* sin servidor */ }
+      break;
+    }
+  }
+  const local = seguro(() => norm(JSON.parse(ls.get(LS_DATOS) || 'null')));
+  const sinSubir = ls.get(LS_PEND) === '1';
+  if (!servidor) { if (local && local.campos.length) DB = local; }
+  else if (local && sinSubir && local.campos.length) {
+    // cambios hechos en este equipo que no llegaron al servidor (cierre o sin señal en el campo)
+    if (local.rev === DB.rev) DB = local; else { const rev = DB.rev; DB = fusionar(DB, local); DB.rev = rev; }
+    guardar();
+  }
+  else if (!DB.campos.length && local && local.campos.some(c => !c.demo)) { DB = local; DB.rev = 0; guardar(); }
+  if (!DB.campos.length) DB = demo();
+  setSync(servidor ? 'ok' : 'loc', servidor ? 'Sincronizado' : 'Guardado en este equipo');
+}
+
+function guardar() {
+  ls.set(LS_DATOS, JSON.stringify(DB));
+  if (!servidor) return;
+  ls.set(LS_PEND, '1');
+  clearTimeout(tGuardar); setSync('sav', 'Guardando…');
+  tGuardarFin = Date.now() + 700;
+  tGuardar = setTimeout(() => { tGuardarFin = 0; subir(0); }, 700);
+}
+async function subir(n) {
+  if (guardando) { pendiente = true; return; }
+  guardando = true;
+  try {
+    const r = await api('guardar', DB);
+    const j = await r.json().catch(() => null);
+    if (r.status === 409 && j && j.actual && n < 3) {
+      const rev = +j.actual.rev || 0;
+      DB = fusionar(norm(j.actual), DB); DB.rev = rev; regVer++; geoVer++;
+      guardando = false; refrescar(); return subir(n + 1);
+    }
+    if (r.status === 401) { ls.del(LS_CLAVE); setSync('err', 'Clave inválida: recargá la página'); }
+    else if (r.ok && j && j.ok) { DB.rev = j.rev; ls.set(LS_DATOS, JSON.stringify(DB)); if (!pendiente && !tGuardarActivo()) ls.del(LS_PEND); setSync('ok', 'Sincronizado'); }
+    else setSync('err', 'No se pudo guardar en el servidor');
+  } catch (e) { setSync('err', 'Sin conexión · se reintentará'); }
+  guardando = false;
+  if (pendiente) { pendiente = false; subir(0); }
+}
+let tGuardarFin = 0;
+const tGuardarActivo = () => Date.now() < tGuardarFin;
+function fusionar(R, Lo) {
+  const borr = new Set([...R.borrados, ...Lo.borrados]);
+  const mez = (a, b) => { const m = new Map(); a.forEach(x => m.set(x.id, x)); b.forEach(x => m.set(x.id, x)); return [...m.values()].filter(x => !borr.has(x.id)); };
+  const o = vacio();
+  o.campos = mez(R.campos, Lo.campos); o.pluvios = mez(R.pluvios, Lo.pluvios);
+  const reg = new Map();
+  [...R.registros, ...Lo.registros].filter(r => !borr.has(r.id)).forEach(r => { const k = r.pluvioId + '|' + r.fecha; const p = reg.get(k); if (!p || r.ts >= p.ts) reg.set(k, r); });
+  o.registros = [...reg.values()]; o.borrados = [...borr].slice(-6000);
+  return o;
+}
+setInterval(() => { if (servidor && $('#sync').classList.contains('err')) subir(0); }, 60e3);
+window.addEventListener('online', () => { if (servidor) subir(0); });
+window.addEventListener('pagehide', () => { if (servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; subir(0); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; subir(0); } });
+const guardarUI = () => ls.set(LS_UI, JSON.stringify({ campoId: S.campoId, tipo: S.periodo.tipo, capa: S.capa, sat: S.sat, clima: S.climaFuente, ver: S.ver }));
+
+/* ================= campo de ejemplo ================= */
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function demo() {
+  const rnd = mulberry(11), lat0 = -35.585, lng0 = -61.06;
+  const dLat = 1 / 111320, dLng = 1 / (111320 * Math.cos(lat0 * Math.PI / 180));
+  const W = 1150, H = 950, G = 28;
+  const c = { id: 'demo', nombre: 'Campo de ejemplo', demo: true, lotes: [] };
+  let n = 1;
+  for (let f = 0; f < 2; f++) for (let k = 0; k < 4; k++) {
+    const x0 = k * (W + G), y0 = f * (H + G), w = () => (rnd() - .5) * 50;
+    const pts = [[x0, y0], [x0 + W, y0], [x0 + W, y0 + H], [x0, y0 + H]].map(([x, y]) => [+(lng0 + (x + w()) * dLng).toFixed(6), +(lat0 - (y + w()) * dLat).toFixed(6)]);
+    pts.push(pts[0]); c.lotes.push({ id: 'dl' + n, nombre: String(n), ring: pts }); n++;
+  }
+  const TW = 4 * W + 3 * G, TH = 2 * H + G;
+  const ps = [['Pluvio Norte', .2, .22], ['Pluvio Casco', .78, .26], ['Pluvio Bajo', .3, .8], ['Pluvio Sur', .84, .74]]
+    .map(([nm, fx, fy], i) => ({ id: 'dp' + (i + 1), campoId: 'demo', nombre: nm, lat: +(lat0 - fy * TH * dLat).toFixed(6), lng: +(lng0 + fx * TW * dLng).toFixed(6), area: null }));
+  const reg = [], fin = new Date(), est = [.27, .25, .23, .17, .1, .07, .06, .07, .11, .18, .22, .25];
+  for (let d = addD(fin, -440); d <= fin; d = addD(d, 1)) {
+    if (rnd() > est[d.getMonth()]) continue;
+    const base = -Math.log(1 - rnd()) * 13 + 1;
+    ps.forEach((p, i) => { const v = base * (.68 + rnd() * .64) * (i === 2 ? 1.15 : 1); if (v >= .5) reg.push({ id: 'dr' + reg.length, pluvioId: p.id, fecha: ymd(d), mm: Math.round(v * 2) / 2, obs: '', ts: d.getTime() }); });
+  }
+  const db = vacio(); db.campos = [c]; db.pluvios = ps; db.registros = reg;
+  return db;
+}
+function quitarDemo() {
+  const ids = new Set(DB.campos.filter(c => c.demo).map(c => c.id));
+  if (!ids.size) return;
+  const pids = new Set(DB.pluvios.filter(p => ids.has(p.campoId)).map(p => p.id));
+  DB.borrados.push(...ids, ...pids);
+  DB.campos = DB.campos.filter(c => !ids.has(c.id));
+  DB.pluvios = DB.pluvios.filter(p => !pids.has(p.id));
+  DB.registros = DB.registros.filter(r => !pids.has(r.pluvioId));
+  regVer++; geoVer++;
+}
+
+/* ================= índices y cálculos de lluvia ================= */
+let IDX = new Map(), idxVer = -1;
+function idx() {
+  if (idxVer === regVer) return IDX;
+  IDX = new Map();
+  DB.registros.forEach(r => { let m = IDX.get(r.pluvioId); if (!m) IDX.set(r.pluvioId, m = new Map()); m.set(r.fecha, (m.get(r.fecha) || 0) + r.mm); });
+  idxVer = regVer; return IDX;
+}
+const sumP = (pid, a, b) => { const m = idx().get(pid); if (!m) return 0; let s = 0; for (const [f, v] of m) if (f >= a && f <= b) s += v; return s; };
+const diaP = (pid, f) => idx().get(pid)?.get(f) || 0;
+const TODOS = '__todos';
+const esTodos = () => S.campoId === TODOS && DB.campos.length > 0;
+const campo = () => esTodos() ? null : (DB.campos.find(c => c.id === S.campoId) || DB.campos[0] || null);
+const camposVis = () => esTodos() ? DB.campos : [campo()].filter(Boolean);
+const pluvs = c => c ? DB.pluvios.filter(p => p.campoId === c.id) : [];
+const regDe = (pid, f) => DB.registros.find(r => r.pluvioId === pid && r.fecha === f);
+
+/* Áreas de influencia: Thiessen (Voronoi) de los pluviómetros automáticos + áreas trazadas a mano,
+   recortadas contra cada lote. Así cada pluviómetro representa hectáreas reales de lote. */
+const memo = new Map();
+function sectores(c) {
+  const key = c.id + ':' + geoVer;
+  if (memo.has(key)) return memo.get(key);
+  if (memo.size > 30) memo.clear();
+  const res = { por: {}, lotes: {}, totalHa: 0 };
+  const lots = c.lotes.map(l => ({ l, f: seguro(() => turf.polygon([l.ring])) })).filter(x => x.f);
+  lots.forEach(({ l, f }) => { res.lotes[l.id] = { ha: turf.area(f) / 1e4, cuotas: {} }; });
+  const ps = pluvs(c);
+  ps.forEach(p => { res.por[p.id] = { piezas: [], ha: 0 }; });
+  memo.set(key, res);
+  if (!ps.length || !lots.length) return res;
+  let bb = turf.bbox(fc(...lots.map(x => x.f), ...ps.map(p => turf.point([p.lng, p.lat]))));
+  const dx = (bb[2] - bb[0]) * .15 + .002, dy = (bb[3] - bb[1]) * .15 + .002;
+  bb = [bb[0] - dx, bb[1] - dy, bb[2] + dx, bb[3] + dy];
+  const reg = {};
+  let manual = null;
+  ps.filter(p => p.area).forEach(p => {
+    let f = seguro(() => turf.polygon([p.area]));
+    if (f && manual) f = seguro(() => turf.difference(fc(f, manual)));
+    if (!f) return;
+    reg[p.id] = f;
+    manual = manual ? (seguro(() => turf.union(fc(manual, f))) || manual) : f;
+  });
+  const auto = ps.filter(p => !p.area);
+  if (auto.length === 1) reg[auto[0].id] = turf.bboxPolygon(bb);
+  else if (auto.length > 1) {
+    const v = seguro(() => turf.voronoi(fc(...auto.map(p => turf.point([p.lng, p.lat]))), { bbox: bb }));
+    if (v) v.features.forEach((f, i) => { if (f && auto[i]) reg[auto[i].id] = f; });
+  }
+  if (manual) auto.forEach(p => { if (reg[p.id]) reg[p.id] = seguro(() => turf.difference(fc(reg[p.id], manual))); });
+  ps.forEach(p => {
+    const r = reg[p.id]; if (!r) return;
+    lots.forEach(({ l, f }) => {
+      const i = seguro(() => turf.intersect(fc(f, r)));
+      if (!i) return;
+      const ha = turf.area(i) / 1e4;
+      if (ha < .01) return;
+      res.por[p.id].piezas.push({ loteId: l.id, f: i, ha });
+      res.por[p.id].ha += ha;
+      res.lotes[l.id].cuotas[p.id] = (res.lotes[l.id].cuotas[p.id] || 0) + ha;
+    });
+    res.totalHa += res.por[p.id].ha;
+  });
+  return res;
+}
+function pesos(c) {
+  const sec = sectores(c), ps = pluvs(c), w = {};
+  let W = 0;
+  ps.forEach(p => { w[p.id] = sec.por[p.id]?.ha || 0; W += w[p.id]; });
+  if (W <= 0) { ps.forEach(p => { w[p.id] = 1; }); W = ps.length; }
+  return { w, W, ps };
+}
+function promC(c, a, b) { const { w, W, ps } = pesos(c); if (!W) return 0; let s = 0; ps.forEach(p => { s += w[p.id] * sumP(p.id, a, b); }); return s / W; }
+function diaC(c, f) { const { w, W, ps } = pesos(c); if (!W) return 0; let s = 0; ps.forEach(p => { s += w[p.id] * diaP(p.id, f); }); return s / W; }
+function mmLote(c, lid, mmP) {
+  const q = sectores(c).lotes[lid]; if (!q) return 0;
+  let s = 0, t = 0;
+  for (const pid in q.cuotas) { s += q.cuotas[pid] * (mmP[pid] || 0); t += q.cuotas[pid]; }
+  return t ? s / t : 0;
+}
+function pesoCampo(c) { const t = sectores(c).totalHa; return t > 0 ? t : pluvs(c).length; }
+function promG(a, b) { let s = 0, W = 0; camposVis().forEach(c => { if (!pluvs(c).length) return; const w = pesoCampo(c); s += w * promC(c, a, b); W += w; }); return W ? s / W : 0; }
+function diaG(f) { let s = 0, W = 0; camposVis().forEach(c => { if (!pluvs(c).length) return; const w = pesoCampo(c); s += w * diaC(c, f); W += w; }); return W ? s / W : 0; }
+function haLotes(c) { return Object.values(sectores(c).lotes).reduce((s, l) => s + l.ha, 0); }
+function campoDe(ll) {
+  const pt = turf.point([ll.lng, ll.lat]);
+  const dentro = DB.campos.find(c => c.lotes.some(l => seguro(() => turf.booleanPointInPolygon(pt, turf.polygon([l.ring])))));
+  if (dentro) return dentro;
+  let mejor = null, d = Infinity;
+  camposVis().forEach(c => { const k = centro(c), x = distM([ll.lng, ll.lat], [k.lng, k.lat]); if (x < d) { d = x; mejor = c; } });
+  return mejor;
+}
+function loteDe(c, p) {
+  const pt = turf.point([p.lng, p.lat]);
+  return c.lotes.find(l => seguro(() => turf.booleanPointInPolygon(pt, turf.polygon([l.ring])))) || null;
+}
+function centro(c) {
+  const pts = c.lotes.flatMap(l => l.ring).concat(pluvs(c).map(p => [p.lng, p.lat]));
+  if (!pts.length) return { lat: -34.6, lng: -58.4 };
+  const b = turf.bbox(turf.multiPoint(pts));
+  return { lat: (b[1] + b[3]) / 2, lng: (b[0] + b[2]) / 2 };
+}
+
+/* ================= período ================= */
+function rangoS() {
+  const p = S.periodo, a = parse(p.ancla);
+  switch (p.tipo) {
+    case 'dia': return [p.ancla, p.ancla];
+    case 'semana': { const d = addD(a, -((a.getDay() + 6) % 7)); return [ymd(d), ymd(addD(d, 6))]; }
+    case 'mes': return [ymd(new Date(a.getFullYear(), a.getMonth(), 1)), ymd(new Date(a.getFullYear(), a.getMonth() + 1, 0))];
+    case 'anio': return [`${a.getFullYear()}-01-01`, `${a.getFullYear()}-12-31`];
+    default: return [p.desde, p.hasta];
+  }
+}
+function etiquetaPeriodo() {
+  const [a, b] = rangoS(), A = parse(a), B = parse(b);
+  switch (S.periodo.tipo) {
+    case 'dia': return `${cap(txDia(a))} ${A.getFullYear()}`;
+    case 'semana': return A.getMonth() === B.getMonth() ? `${A.getDate()} – ${B.getDate()} ${M3[B.getMonth()]} ${B.getFullYear()}` : `${A.getDate()} ${M3[A.getMonth()]} – ${B.getDate()} ${M3[B.getMonth()]} ${B.getFullYear()}`;
+    case 'mes': return `${cap(MES[A.getMonth()])} ${A.getFullYear()}`;
+    case 'anio': return String(A.getFullYear());
+    default: return `${txFecha(a)} – ${txFecha(b)}`;
+  }
+}
+function mover(k) {
+  const p = S.periodo, a = parse(p.ancla);
+  if (p.tipo === 'dia') p.ancla = ymd(addD(a, k));
+  else if (p.tipo === 'semana') p.ancla = ymd(addD(a, 7 * k));
+  else if (p.tipo === 'mes') p.ancla = ymd(new Date(a.getFullYear(), a.getMonth() + k, 1));
+  else if (p.tipo === 'anio') p.ancla = ymd(new Date(a.getFullYear() + k, 0, 1));
+  else { const n = diasEntre(p.desde, p.hasta); p.desde = ymd(addD(parse(p.desde), n * k)); p.hasta = ymd(addD(parse(p.hasta), n * k)); }
+  refrescar();
+}
+function setTipo(t) {
+  const p = S.periodo;
+  if (t === 'rango' && !p.desde) { const [a, b] = rangoS(); p.desde = a; p.hasta = b; }
+  if (p.tipo === 'rango' && t !== 'rango') p.ancla = p.hasta;
+  p.tipo = t; guardarUI(); refrescar();
+}
+const htmlNav = () => `<div class="pnav"><button class="ico" data-act="pprev" aria-label="Período anterior"><svg><use href="#i-chl"/></svg></button><button class="plbl" data-act="pcal"><svg><use href="#i-cal"/></svg><span>${esc(etiquetaPeriodo())}</span></button><button class="ico" data-act="pnext" aria-label="Período siguiente"><svg><use href="#i-chr"/></svg></button></div>`;
+const htmlPeriodo = () => `<div class="seg" role="group" aria-label="Período">${[['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes'], ['anio', 'Año'], ['rango', 'Rango']].map(([k, t]) => `<button data-act="ptipo" data-v="${k}" class="${S.periodo.tipo === k ? 'on' : ''}">${t}</button>`).join('')}</div>${htmlNav()}`;
+
+/* ================= escala de color de lluvia ================= */
+const RAMPA = ['#8fd8ff', '#4cb4ff', '#2f86ff', '#3d5bff', '#6b45f0', '#a23fd8', '#d63fae', '#ff4f7b'];
+let ESC_MAX = 50;
+function niceMax(v) { if (v <= 0) return 1; const e = 10 ** Math.floor(Math.log10(v)); const f = v / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; }
+function mezclar(h1, h2, t) { const a = parseInt(h1.slice(1), 16), b = parseInt(h2.slice(1), 16); const c = s => Math.round(((a >> s) & 255) * (1 - t) + ((b >> s) & 255) * t); return `rgb(${c(16)},${c(8)},${c(0)})`; }
+function colorMM(v) {
+  if (!v || v <= 0) return '#9fb3c8';
+  const t = Math.min(1, v / ESC_MAX) * (RAMPA.length - 1), i = Math.min(RAMPA.length - 2, Math.floor(t));
+  return mezclar(RAMPA[i], RAMPA[i + 1], t - i);
+}
+
+/* ================= mapa ================= */
+let map, gLotes, gSect, gPluv, gDibujo, gYo, capaSat = null, satErr = 0;
+function iniciarMapa() {
+  map = L.map('map', { zoomControl: false, zoomSnap: .25, worldCopyJump: true }).setView([-35.6, -61], 12);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, maxNativeZoom: 18, attribution: 'Imágenes © Esri, Maxar' }).addTo(map);
+  map.attributionControl.setPrefix(false);
+  [['sat', 405, 'none'], ['sect', 410], ['lotes', 420]].forEach(([n, z, pe]) => { const p = map.createPane(n); p.style.zIndex = z; if (pe) p.style.pointerEvents = pe; });
+  gSect = L.layerGroup().addTo(map); gLotes = L.layerGroup().addTo(map); gPluv = L.layerGroup().addTo(map);
+  gDibujo = L.layerGroup().addTo(map); gYo = L.layerGroup().addTo(map);
+  L.control.zoom({ position: 'bottomright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(map);
+  map.on('click', clicMapa);
+  map.on('dblclick', e => { if (S.tool === 'area') { L.DomEvent.stop(e); terminarArea(); } });
+  map.on('zoomend', () => $('#map').classList.toggle('z-lejos', map.getZoom() < 13.5));
+}
+function ajustar() {
+  const pts = camposVis().flatMap(c => c.lotes.flatMap(l => l.ring).concat(c.perimetro || []).map(([x, y]) => [y, x]).concat(pluvs(c).map(p => [p.lat, p.lng])));
+  if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: movil() ? [30, 30] : [70, 70], maxZoom: 16 });
+}
+function puntoInterior(f) {
+  const c = turf.centroid(f);
+  return turf.booleanPointInPolygon(c, f) ? c : turf.pointOnFeature(f);
+}
+function renderMapa() {
+  gLotes.clearLayers(); gSect.clearLayers(); gPluv.clearLayers();
+  const cs = camposVis(); if (!cs.length) return;
+  const [a, b] = rangoS(), mmP = {}, lm = {};
+  cs.forEach(c => { pluvs(c).forEach(p => { mmP[p.id] = sumP(p.id, a, b); }); });
+  cs.forEach(c => { c.lotes.forEach(l => { lm[l.id] = mmLote(c, l.id, mmP); }); });
+  ESC_MAX = niceMax(Math.max(5, ...(S.capa === 'lotes' ? Object.values(lm) : Object.values(mmP))));
+  const varios = cs.length > 1;
+  cs.forEach(c => {
+    const sec = sectores(c), ps = pluvs(c);
+    if (S.capa === 'sectores') {
+      ps.forEach(p => {
+        const s = sec.por[p.id]; if (!s) return;
+        s.piezas.forEach(pz => {
+          const lote = c.lotes.find(l => l.id === pz.loteId);
+          L.geoJSON(pz.f, {
+            pane: 'sect',
+            style: { color: 'rgba(255,255,255,.55)', weight: 1, dashArray: '3 5', fillColor: colorMM(mmP[p.id]), fillOpacity: mmP[p.id] > 0 ? .55 : .14 }
+          }).on('click', e => { L.DomEvent.stopPropagation(e); if (!S.tool) seleccionar(p.id); else clicMapa(e); })
+            .bindTooltip(`<b>${esc(p.nombre)}</b><br>${fmm(mmP[p.id])} mm · ${fha(pz.ha)} ha${lote && lote.nombre ? ` del lote ${esc(lote.nombre)}` : ''}${varios ? `<br>${esc(c.nombre)}` : ''}`, { sticky: true, className: 'tt', direction: 'top', offset: [0, -8] })
+            .addTo(gSect);
+        });
+      });
+    }
+    // perímetro y caminos o cortinas que trae el KML
+    if (S.ver.kml) {
+      (c.perimetro || []).forEach(r => L.polyline(r.map(([x, y]) => [y, x]), { pane: 'lotes', color: '#ffc94a', weight: 2.2, opacity: .9, dashArray: '8 6', interactive: false }).addTo(gLotes));
+      (c.lineas || []).forEach(r => L.polyline(r.map(([x, y]) => [y, x]), { pane: 'lotes', color: '#d7dee7', weight: 1.4, opacity: .7, dashArray: '2 5', interactive: false }).addTo(gLotes));
+    }
+    // contornos de lotes
+    const colorLote = S.capa === 'lotes';
+    if (!S.ver.lotes && !colorLote) return;
+    c.lotes.forEach(l => {
+      const ll = l.ring.map(([x, y]) => [y, x]), q = sec.lotes[l.id];
+      if (S.ver.lotes) L.polyline(ll, { pane: 'lotes', color: '#000', weight: 4, opacity: .3, interactive: false }).addTo(gLotes);
+      const interact = S.capa !== 'sectores' && !S.tool;
+      const pol = L.polygon(ll, {
+        pane: 'lotes', stroke: S.ver.lotes, color: '#ffffff', weight: 1.8, opacity: .95, interactive: interact,
+        fill: colorLote || interact, fillColor: colorLote ? colorMM(lm[l.id]) : '#fff', fillOpacity: colorLote ? (lm[l.id] > 0 ? .58 : .12) : 0
+      });
+      if (interact) pol.bindTooltip(`<b>Lote ${esc(l.nombre || '')}</b><br>${fha(q ? q.ha : 0)} ha · ${fmm(lm[l.id])} mm promedio${varios ? `<br>${esc(c.nombre)}` : ''}`, { sticky: true, className: 'tt', direction: 'top', offset: [0, -8] })
+        .on('click', e => { L.DomEvent.stopPropagation(e); clicMapa(e); });
+      pol.addTo(gLotes);
+      if (S.ver.nombres && l.nombre) {
+        const f = seguro(() => turf.polygon([l.ring])), pt = f && seguro(() => puntoInterior(f));
+        if (pt) gLotes.addLayer(L.tooltip({ permanent: true, direction: 'center', className: 'tt-lote', interactive: false }).setLatLng([pt.geometry.coordinates[1], pt.geometry.coordinates[0]]).setContent(esc(l.nombre)));
+      }
+    });
+  });
+  cs.forEach(c => pluvs(c).forEach(p => {
+    const on = S.sel === p.id;
+    const m = L.marker([p.lat, p.lng], {
+      icon: L.divIcon({ className: 'pm-w', html: `<div class="pm${on ? ' on' : ''}${S.edit ? ' ed' : ''}"><div><svg><use href="#i-drop"/></svg><span class="num">${fmm(mmP[p.id])}</span></div><em>${esc(p.nombre)}</em></div>`, iconSize: [0, 0] }),
+      draggable: S.edit, keyboard: true, title: `${p.nombre}: ${fmm(mmP[p.id])} mm`, zIndexOffset: on ? 1000 : 0, riseOnHover: true
+    });
+    m.on('click', e => { L.DomEvent.stopPropagation(e); if (!S.tool) seleccionar(p.id); });
+    m.on('dragend', () => { const ll = m.getLatLng(); p.lat = +ll.lat.toFixed(6); p.lng = +ll.lng.toFixed(6); geoVer++; guardar(); refrescar(); });
+    m.addTo(gPluv);
+  }));
+}
+function renderLeyenda() {
+  const pasos = [0, .25, .5, .75, 1].map(f => fmm(ESC_MAX * f));
+  const titulo = S.capa === 'lotes' ? 'Promedio por lote' : S.capa === 'sectores' ? 'Área por pluviómetro' : 'Pluviómetros';
+  $('#leyenda').innerHTML = `<div class="ley-t"><span>${titulo} · mm</span><b>${esc(etiquetaPeriodo())}</b></div><div class="ley-b" style="background:linear-gradient(90deg,${RAMPA.join(',')})"></div><div class="ley-n num">${pasos.map(p => `<span>${p}</span>`).join('')}</div>`;
+}
+function renderOverlays() {
+  const c = campo(), cs = camposVis();
+  let btn;
+  if (esTodos()) {
+    const lotes = cs.reduce((n, x) => n + x.lotes.length, 0), ha = cs.reduce((n, x) => n + haLotes(x), 0), np = cs.reduce((n, x) => n + pluvs(x).length, 0);
+    btn = `<button class="campo-btn" data-act="campos"><span><b>Todos los campos</b><small>${cs.length} campos · ${lotes} lotes · ${fha(ha)} ha · ${np} pluviómetros</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
+  } else if (c) btn = `<button class="campo-btn" data-act="campos"><span><b>${esc(c.nombre)}</b><small>${c.lotes.length} lotes · ${fha(haLotes(c))} ha · ${pluvs(c).length} pluviómetros</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
+  $('#ovCampo').innerHTML = btn ? `${btn}<span class="sep"></span>${htmlNav()}` : `<button class="campo-btn" data-act="importar"><span><b>Sin campos</b><small>Importá un KML</small></span></button>`;
+  $('#ovHerr').innerHTML = `<button class="btn-t prim${S.tool === 'agregar' ? ' act' : ''}" data-act="nuevo" aria-label="Agregar pluviómetro"><svg><use href="#i-plus"/></svg><span>Agregar<i> pluviómetro</i></span></button><button class="btn-t" data-act="capas" aria-label="Capas"><svg><use href="#i-layers"/></svg><span>Capas</span></button><button class="btn-t" data-act="ubic" aria-label="Mi ubicación"><svg><use href="#i-loc"/></svg><span>Ubicación</span></button><button class="btn-t${S.edit ? ' on' : ''}" data-act="editar" aria-pressed="${S.edit}" aria-label="${S.edit ? 'Terminar edición' : 'Editar'}"><svg><use href="#i-${S.edit ? 'check' : 'edit'}"/></svg><span>${S.edit ? 'Listo' : 'Editar'}</span></button>`;
+  const dv = $('#demoAviso'), demo = cs.some(x => x.demo);
+  dv.hidden = !demo;
+  if (demo) dv.innerHTML = `<span>Campo de ejemplo con lluvias simuladas</span><button class="btn-s" data-act="importar">Importar KML</button><button class="btn-s" data-act="quitardemo">Quitar</button>`;
+}
+function capaSatelite() {
+  if (capaSat) { map.removeLayer(capaSat); capaSat = null; }
+  if (S.sat === 'none') return;
+  satErr = 0;
+  let url, lvl, op;
+  if (S.sat === 'goes') {
+    const t = new Date(Date.now() - 40 * 60e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 10) * 10, 0, 0);
+    url = `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png`; lvl = 7; op = .55;
+  } else {
+    const t = new Date(Date.now() - 6 * 3600e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 30) * 30, 0, 0);
+    url = `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png`; lvl = 6; op = .75;
+  }
+  capaSat = L.tileLayer(url, { pane: 'sat', maxNativeZoom: lvl, maxZoom: 19, opacity: op, attribution: 'Satélite: NASA GIBS' });
+  capaSat.on('tileerror', () => { if (++satErr === 4) toast('La capa satelital no respondió. Abrí el satélite del SMN desde Capas.', 'err'); });
+  capaSat.addTo(map);
+}
+
+/* ---- herramientas de edición ---- */
+function clicMapa(e) {
+  if (S.tool === 'agregar') { crearPluvio(e.latlng); return; }
+  if (S.tool === 'area') { S.dibujo.push([+e.latlng.lng.toFixed(6), +e.latlng.lat.toFixed(6)]); dibujarTrazo(); return; }
+  if (S.sel && !S.tool) cerrarFicha();
+}
+function herr(html) { const h = $('#herr'); h.innerHTML = html; h.hidden = false; }
+function salirHerr() {
+  S.tool = null; S.dibujo = []; gDibujo.clearLayers(); map.doubleClickZoom.enable();
+  $('#herr').hidden = true; $('#map').classList.remove('cur-add');
+}
+function iniciarAgregar() {
+  if (!DB.campos.length) { toast('Primero importá el KML del campo', 'err'); return; }
+  if (S.tool === 'agregar') { salirHerr(); renderOverlays(); return; }
+  salirHerr();
+  S.tool = 'agregar'; $('#map').classList.add('cur-add');
+  if (movil()) cerrarFichaVisual();
+  herr(`<p>Tocá el mapa donde está el pluviómetro</p><button class="btn-s" data-act="agregargps"><svg><use href="#i-loc"/></svg>Usar mi GPS</button><button class="btn-s" data-act="herrno">Cancelar</button>`);
+  renderOverlays(); renderMapa();
+}
+function crearPluvio(ll) {
+  const c = campoDe(ll);
+  if (!c) { toast('No hay un campo cerca de ese punto', 'err'); return; }
+  const p = { id: uid(), campoId: c.id, nombre: `Pluviómetro ${pluvs(c).length + 1}`, lat: +ll.lat.toFixed(6), lng: +ll.lng.toFixed(6), area: null };
+  DB.pluvios.push(p); geoVer++; guardar(); salirHerr();
+  S.edit = true;
+  const l = loteDe(c, p);
+  toast(l ? `${p.nombre} ubicado en el lote ${l.nombre}${esTodos() ? ` de ${c.nombre}` : ''}. Podés arrastrarlo o renombrarlo.` : 'Quedó fuera de los lotes: igual representa el área más cercana', l ? 'ok' : 'err');
+  seleccionar(p.id);
+}
+function iniciarArea() {
+  const p = DB.pluvios.find(x => x.id === S.sel); if (!p) return;
+  S.tool = 'area'; S.dibujo = []; map.doubleClickZoom.disable(); $('#map').classList.add('cur-add');
+  dibujarTrazo();
+  if (movil()) cerrarFichaVisual();
+}
+function dibujarTrazo() {
+  gDibujo.clearLayers();
+  const ll = S.dibujo.map(([x, y]) => [y, x]);
+  if (ll.length > 2) L.polygon(ll, { color: '#ffc94a', weight: 0, fillColor: '#ffc94a', fillOpacity: .18, interactive: false }).addTo(gDibujo);
+  if (ll.length > 1) L.polyline(ll, { color: '#ffc94a', weight: 2, dashArray: '5 5', interactive: false }).addTo(gDibujo);
+  ll.forEach(p => L.circleMarker(p, { radius: 4, color: '#ffc94a', weight: 2, fillColor: '#0a0c0f', fillOpacity: 1, interactive: false }).addTo(gDibujo));
+  const p = DB.pluvios.find(x => x.id === S.sel);
+  herr(`<p>Área de ${esc(p ? p.nombre : '')}: ${S.dibujo.length} puntos</p><button class="btn-s" data-act="herrdeshacer"${S.dibujo.length ? '' : ' disabled'}>Deshacer</button><button class="btn-s" data-act="herrno">Cancelar</button><button class="btn-p" data-act="herrok"><svg><use href="#i-check"/></svg>Terminar</button>`);
+}
+function terminarArea() {
+  const pts = S.dibujo.filter((q, i, a) => i === 0 || distM(q, a[i - 1]) > 2);
+  if (pts.length < 3) { toast('Marcá al menos 3 puntos del contorno', 'err'); return; }
+  const ring = [...pts, pts[0]];
+  const pol = seguro(() => turf.polygon([ring]));
+  if (!pol || turf.kinks(pol).features.length) { toast('El contorno se cruza consigo mismo. Volvé a marcarlo.', 'err'); return; }
+  const p = DB.pluvios.find(x => x.id === S.sel); if (!p) return;
+  p.area = ring; geoVer++; guardar(); salirHerr(); refrescar();
+  toast(`Área asignada a ${p.nombre}`, 'ok');
+}
+function miUbicacion() {
+  if (!navigator.geolocation) { toast('Este dispositivo no informa la ubicación', 'err'); return; }
+  navigator.geolocation.getCurrentPosition(pos => {
+    const ll = [pos.coords.latitude, pos.coords.longitude];
+    S.geo = { lat: ll[0], lng: ll[1] };
+    gYo.clearLayers();
+    L.circle(ll, { radius: pos.coords.accuracy, color: '#4cb4ff', weight: 1, fillOpacity: .08, interactive: false }).addTo(gYo);
+    L.marker(ll, { icon: L.divIcon({ className: 'pm-w', html: '<div class="yo"></div>', iconSize: [0, 0] }), interactive: false }).addTo(gYo);
+    map.flyTo(ll, Math.max(map.getZoom(), 15), { duration: .8 });
+    const c = campoDe({ lat: ll[0], lng: ll[1] }); const l = c && loteDe(c, { lat: ll[0], lng: ll[1] });
+    toast(l ? `Estás en el lote ${l.nombre} de ${c.nombre}` : 'Ubicación encontrada', 'ok');
+  }, () => toast('No se pudo obtener la ubicación. Revisá el permiso del navegador.', 'err'), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+}
+
+/* ================= ficha del pluviómetro ================= */
+function seleccionar(pid) {
+  const p = DB.pluvios.find(x => x.id === pid); if (!p) return;
+  if (!esTodos() && p.campoId !== S.campoId) { S.campoId = p.campoId; guardarUI(); }
+  if (S.sel !== pid) { S.fMM = ''; S.fObs = ''; S.fFecha = hoy(); }
+  S.sel = pid;
+  refrescar();
+  setTimeout(() => {
+    if (movil()) map.panInside([p.lat, p.lng], { paddingTopLeft: [20, 60], paddingBottomRight: [20, innerHeight * .5] });
+    else map.panInside([p.lat, p.lng], { paddingTopLeft: [40, 80], paddingBottomRight: [400, 60] });
+  }, 60);
+}
+function cerrarFichaVisual() { $('#ficha').classList.remove('on'); document.body.classList.remove('con-ficha'); }
+function cerrarFicha() { S.sel = null; refrescar(); }
+function renderFicha() {
+  const f = $('#ficha'), p = DB.pluvios.find(x => x.id === S.sel);
+  if (!p || (S.tool === 'area' && movil())) { f.classList.remove('on'); f.setAttribute('aria-hidden', 'true'); document.body.classList.remove('con-ficha'); if (!p) f.innerHTML = ''; return; }
+  const c = DB.campos.find(x => x.id === p.campoId), sec = sectores(c).por[p.id] || { ha: 0 };
+  const lote = loteDe(c, p), ex = regDe(p.id, S.fFecha), [a, b] = rangoS();
+  const anio = new Date().getFullYear();
+  const hist = DB.registros.filter(r => r.pluvioId === p.id).sort((x, y) => y.fecha.localeCompare(x.fecha)).slice(0, 12);
+  const ayer = ymd(addD(new Date(), -1)), otra = S.fFecha !== hoy() && S.fFecha !== ayer;
+  f.innerHTML = `
+  <div class="f-cab"><div class="f-tit"><span class="eti">Pluviómetro</span>${S.edit ? `<input id="fNom" class="in" value="${esc(p.nombre)}" aria-label="Nombre del pluviómetro" maxlength="40">` : `<h3>${esc(p.nombre)}</h3>`}<p>${esc(c.nombre)}${lote ? ` · Lote ${esc(lote.nombre)}` : ''}</p></div><button class="ico" data-act="fcerrar" aria-label="Cerrar"><svg><use href="#i-x"/></svg></button></div>
+  <div class="f-kpi"><div><span class="eti">Área que representa</span><b class="num">${fha(sec.ha)} <small>ha</small></b><em>${p.area ? 'Trazada a mano' : 'Automática por cercanía'}</em></div><div><span class="eti">${esc(etiquetaPeriodo())}</span><b class="num">${fmm(sumP(p.id, a, b))} <small>mm</small></b><em>Año ${anio}: ${fmm(sumP(p.id, `${anio}-01-01`, hoy()))} mm</em></div></div>
+  ${S.edit ? `<div class="f-ed"><span class="eti">Área del pluviómetro</span><div class="fila-b"><button class="btn-s" data-act="area"><svg><use href="#i-poly"/></svg>Dibujar área</button>${p.area ? `<button class="btn-s" data-act="areaauto">Volver a automática</button>` : ''}</div><p class="nota">Arrastrá el marcador en el mapa para moverlo. Las áreas de los demás pluviómetros se recalculan solas.</p><div class="fila-b"><button class="btn-s peligro" data-act="pdel"><svg><use href="#i-trash"/></svg>Eliminar pluviómetro</button></div></div>` : ''}
+  <form class="f-form" id="fForm" novalidate>
+    <div class="fld"><label class="eti" for="fMM">Lluvia caída</label>
+      <div class="mm"><button type="button" class="ico" data-act="mmmenos" aria-label="Restar medio milímetro"><svg><use href="#i-minus"/></svg></button><input id="fMM" class="num" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(S.fMM)}"><span>mm</span><button type="button" class="ico" data-act="mmmas" aria-label="Sumar medio milímetro"><svg><use href="#i-plus"/></svg></button></div>
+      <div class="chips">${[2, 5, 10, 20, 40].map(v => `<button type="button" data-act="mmset" data-v="${v}">${v}</button>`).join('')}</div>
+    </div>
+    <div class="fld"><span class="eti">Fecha</span>
+      <div class="chips"><button type="button" data-act="fdia" data-v="${hoy()}" class="${S.fFecha === hoy() ? 'on' : ''}">Hoy</button><button type="button" data-act="fdia" data-v="${ayer}" class="${S.fFecha === ayer ? 'on' : ''}">Ayer</button><button type="button" data-act="fcal" class="${otra ? 'on' : ''}"><svg><use href="#i-cal"/></svg>${otra ? esc(cap(txFecha(S.fFecha))) : 'Otra fecha'}</button></div>
+    </div>
+    <div class="fld"><label class="eti" for="fObs">Observación</label><input id="fObs" class="in" maxlength="140" placeholder="Opcional, ej.: con granizo" value="${esc(S.fObs)}"></div>
+    ${ex ? `<p class="aviso">Ya hay ${fmm(ex.mm)} mm cargados el ${esc(txDia(S.fFecha))}. Al guardar se reemplazan.</p>` : ''}
+    <button class="btn-p" type="submit"><svg><use href="#i-check"/></svg>${ex ? 'Actualizar registro' : 'Guardar registro'}</button>
+  </form>
+  <div class="f-hist"><div class="f-h4"><span class="eti">Últimos registros</span><button class="lnk" data-act="verserie" data-v="${esc(p.id)}">Ver en el gráfico</button></div>
+  ${hist.length ? `<ul>${hist.map(r => `<li><button class="h-row" data-act="hedit" data-id="${esc(r.id)}"><span>${esc(txFecha(r.fecha))}</span><em>${esc(r.obs)}</em><b class="num">${fmm(r.mm)} mm</b></button><button class="ico sm" data-act="hdel" data-id="${esc(r.id)}" aria-label="Eliminar registro"><svg><use href="#i-trash"/></svg></button></li>`).join('')}</ul>` : `<p class="vacio">Todavía no hay registros en este pluviómetro.</p>`}</div>`;
+  f.classList.add('on'); f.setAttribute('aria-hidden', 'false'); document.body.classList.add('con-ficha');
+}
+function guardarRegistro() {
+  const p = DB.pluvios.find(x => x.id === S.sel); if (!p) return;
+  const v = parseFloat(String($('#fMM').value).replace(',', '.'));
+  if (!isFinite(v) || v < 0 || v > 500) { toast('Ingresá los milímetros (de 0 a 500)', 'err'); $('#fMM').focus(); return; }
+  if (S.fFecha > hoy()) { toast('La fecha no puede ser futura', 'err'); return; }
+  const mm = Math.round(v * 10) / 10, obs = $('#fObs').value.trim().slice(0, 140), ex = regDe(p.id, S.fFecha);
+  if (ex) { ex.mm = mm; ex.obs = obs; ex.ts = Date.now(); }
+  else DB.registros.push({ id: uid(), pluvioId: p.id, fecha: S.fFecha, mm, obs, ts: Date.now() });
+  regVer++; S.fMM = ''; S.fObs = '';
+  guardar(); refrescar();
+  toast(`${fmm(mm)} mm · ${p.nombre} · ${txDia(S.fFecha)}`, 'ok');
+}
+
+/* ================= estadística ================= */
+let G = { datos: [], modo: 'barras', prom: null };
+function renderEstad(anim = true) {
+  const cs = camposVis(), todosPs = cs.flatMap(x => pluvs(x)), nomG = esTodos() ? 'Todos los campos' : (cs[0] ? cs[0].nombre : '');
+  $('#pCtl').innerHTML = htmlPeriodo();
+  if (!cs.length) { G = { datos: [], modo: 'barras' }; dibujarGraf(false); $('#kpis').innerHTML = ''; $('#rank').innerHTML = ''; return; }
+  const [a, b] = rangoS(), tipo = S.periodo.tipo;
+  let serie = S.serie === 'campo' ? null : todosPs.find(p => p.id === S.serie);
+  if (!serie) S.serie = 'campo';
+  $('#serieBtn span').textContent = serie ? serie.nombre : esTodos() ? 'Promedio ponderado de todos' : 'Promedio ponderado del campo';
+  $('#gSub').textContent = `${nomG} · ${etiquetaPeriodo()}`;
+  const vDia = f => serie ? diaP(serie.id, f) : diaG(f);
+  const vRango = (x, y) => serie ? sumP(serie.id, x, y) : promG(x, y);
+  const nomP = p => esTodos() ? `${p.nombre} · ${(DB.campos.find(x => x.id === p.campoId) || {}).nombre || ''}` : p.nombre;
+  const datos = [];
+  let modo = 'barras', mensual = false;
+  if (tipo === 'dia') {
+    modo = 'pluv';
+    todosPs.forEach(p => datos.push({ lab: nomP(p), corto: p.nombre, v: diaP(p.id, a), pid: p.id, nivel: 'pluv' }));
+  } else {
+    mensual = tipo === 'anio' || (tipo === 'rango' && diasEntre(a, b) > 62);
+    if (mensual) {
+      for (let d = parse(a.slice(0, 8) + '01'); ymd(d) <= b; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+        const x = ymd(d) < a ? a : ymd(d), fin = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)), y = fin > b ? b : fin;
+        datos.push({ lab: `${cap(MES[d.getMonth()])} ${d.getFullYear()}`, corto: cap(M3[d.getMonth()]), v: vRango(x, y), a: x, nivel: 'mes' });
+      }
+    } else {
+      for (let d = parse(a); ymd(d) <= b; d = addD(d, 1)) {
+        const f = ymd(d);
+        datos.push({ lab: cap(txFecha(f)), corto: tipo === 'semana' ? `${cap(D3[d.getDay()])} ${d.getDate()}` : String(d.getDate()), v: vDia(f), a: f, nivel: 'dia' });
+      }
+    }
+  }
+  G = { datos, modo, prom: modo === 'pluv' ? diaG(a) : null };
+  $('#lyBar').textContent = modo === 'pluv' ? 'mm por pluviómetro' : mensual ? 'mm por mes' : 'mm por día';
+  $('#lyAcu').innerHTML = modo === 'pluv' ? '<i class="la"></i>Promedio ponderado' : '<i class="la"></i>Acumulado';
+  dibujarGraf(anim);
+
+  // indicadores
+  const anioPrev = parse(a).getFullYear() - 1;
+  let k;
+  if (tipo === 'dia') {
+    const vals = datos.map(d => d.v), mx = datos.reduce((m, d) => d.v > m.v ? d : m, { v: -1 }), mn = datos.reduce((m, d) => d.v < m.v ? d : m, { v: 1e9 });
+    const prev = promG(menosAnio(a), menosAnio(a));
+    k = [
+      ['Promedio ponderado', `${fmm(G.prom)} <small>mm</small>`, 'según el área de cada pluviómetro'],
+      ['Máximo', `${fmm(Math.max(0, ...vals))} <small>mm</small>`, mx.v > 0 ? esc(mx.lab) : 'sin lluvia registrada'],
+      ['Mínimo', `${fmm(vals.length ? Math.min(...vals) : 0)} <small>mm</small>`, mn.v < 1e9 ? esc(mn.lab) : '—'],
+      [`Mismo día de ${anioPrev}`, `${fmm(prev)} <small>mm</small>`, 'promedio ponderado']
+    ];
+  } else {
+    const tot = vRango(a, b), n = diasEntre(a, b);
+    let dl = 0, mx = 0, mxF = '';
+    if (n <= 1200) for (let d = parse(a); ymd(d) <= b; d = addD(d, 1)) { const f = ymd(d), v = vDia(f); if (v >= .2) dl++; if (v > mx) { mx = v; mxF = f; } }
+    const prev = vRango(menosAnio(a), menosAnio(b)), dif = tot - prev;
+    k = [
+      ['Acumulado', `${fmm(tot)} <small>mm</small>`, serie ? esc(serie.nombre) : 'promedio ponderado por área'],
+      ['Días con lluvia', `${dl} <small>de ${n}</small>`, n > 0 ? `${Math.round(dl / n * 100)} % del período` : ''],
+      ['Máximo diario', `${fmm(mx)} <small>mm</small>`, mxF ? esc(cap(txFecha(mxF))) : 'sin lluvia registrada'],
+      [`Mismo período ${anioPrev}`, `${fmm(prev)} <small>mm</small>`, prev || tot ? `<span class="${dif >= 0 ? 'up' : 'dn'}">${dif >= 0 ? '+' : '−'}${fmm(Math.abs(dif))} mm este año</span>` : 'sin datos para comparar']
+    ];
+  }
+  $('#kpis').innerHTML = k.map(([e, v, s]) => `<div><span class="eti">${e}</span><b class="num">${v}</b><em>${s}</em></div>`).join('').replace(/<em><span class="(up|dn)">/g, '<em class="$1"><span>');
+
+  // ranking por pluviómetro
+  const filas = todosPs.map(p => ({ p, v: sumP(p.id, a, b), ha: sectores(DB.campos.find(x => x.id === p.campoId)).por[p.id]?.ha || 0 })).sort((x, y) => y.v - x.v);
+  const mxr = Math.max(1, ...filas.map(f => f.v));
+  $('#rank').innerHTML = filas.length ? filas.map(f => `<button class="rk${S.sel === f.p.id ? ' on' : ''}" data-act="rkp" data-v="${esc(f.p.id)}"><span>${esc(f.p.nombre)}<small>${esTodos() ? esc((DB.campos.find(x => x.id === f.p.campoId) || {}).nombre || '') + ' · ' : ''}${fha(f.ha)} ha</small></span><b class="num">${fmm(f.v)} mm</b><i style="--w:${(f.v / mxr * 100).toFixed(1)}%"></i></button>`).join('')
+    : `<p class="vacio">Tocá «Agregar pluviómetro» sobre el mapa para ubicarlos.</p>`;
+}
+function dibujarGraf(anim) {
+  const s = $('#graf'); if (!s) return;
+  const W = s.clientWidth, H = s.clientHeight; if (!W || !H) return;
+  const d = G.datos, n = d.length, chico = W < 520;
+  if (!n) { s.innerHTML = `<text class="g-vac" x="${W / 2}" y="${H / 2}" text-anchor="middle">No hay pluviómetros en este campo</text>`; return; }
+  const barras = G.modo === 'barras';
+  const m = { l: chico ? 34 : 44, r: barras ? (chico ? 40 : 52) : 14, t: 22, b: 30 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const ymax = niceMax(Math.max(1, G.prom || 0, ...d.map(x => x.v)));
+  let acc = 0; const cum = d.map(x => (acc += x.v)); const cmax = niceMax(Math.max(1, acc));
+  const bw = iw / n, w = Math.max(2, Math.min(bw * .62, 48)), y = v => m.t + ih - v / ymax * ih;
+  let h = '<defs><linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6cc6ff"/><stop offset="1" stop-color="#2f7fe0"/></linearGradient></defs>';
+  for (let i = 0; i <= 4; i++) {
+    const v = ymax * i / 4, yy = y(v).toFixed(1);
+    h += `<line class="${i ? 'grid' : 'base'}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text x="${m.l - 8}" y="${+yy + 4}" text-anchor="end">${fmm(v)}</text>`;
+    if (barras) h += `<text class="g-c" x="${W - m.r + 8}" y="${m.t + ih - cmax * i / 4 / cmax * ih + 4}">${fmm(cmax * i / 4)}</text>`;
+  }
+  h += `<text x="${m.l - 8}" y="${m.t - 9}" text-anchor="end">mm</text>`;
+  const paso = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / (chico ? 34 : 48)))));
+  d.forEach((x, i) => {
+    const cx = m.l + bw * i + bw / 2, bh = x.v / ymax * ih;
+    if (x.v > 0) h += `<rect class="bar" data-i="${i}" x="${(cx - w / 2).toFixed(1)}" y="${(m.t + ih - bh).toFixed(1)}" width="${w.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" style="--d:${Math.min(i * 14, 420)}ms"/>`;
+    if (x.v > 0 && n <= 16 && w > 18) h += `<text class="g-v" x="${cx.toFixed(1)}" y="${(m.t + ih - bh - 6).toFixed(1)}" text-anchor="middle">${fmm(x.v)}</text>`;
+    if (i % paso === 0) { const lab = barras ? x.corto : (x.corto.length > 12 && chico ? x.corto.slice(0, 10) + '…' : x.corto); h += `<text x="${cx.toFixed(1)}" y="${H - 9}" text-anchor="middle">${esc(lab)}</text>`; }
+  });
+  if (barras && acc > 0) {
+    const pts = cum.map((v, i) => `${(m.l + bw * i + bw / 2).toFixed(1)},${(m.t + ih - v / cmax * ih).toFixed(1)}`);
+    h += `<polyline class="cum" points="${pts.join(' ')}"/>`;
+    const [lx, ly] = pts[pts.length - 1].split(',');
+    h += `<circle cx="${lx}" cy="${ly}" r="3.5" fill="#ffc94a"/>`;
+  }
+  if (!barras && G.prom > 0) { const yy = y(G.prom).toFixed(1); h += `<line class="prom" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text class="g-c" x="${W - m.r}" y="${+yy - 7}" text-anchor="end">Promedio ponderado ${fmm(G.prom)} mm</text>`; }
+  d.forEach((x, i) => { h += `<rect class="hit" data-i="${i}" x="${(m.l + bw * i).toFixed(1)}" y="${m.t}" width="${bw.toFixed(1)}" height="${ih}"/>`; });
+  G.cum = cum; G.geo = { m, bw, ih, ymax };
+  s.classList.toggle('quieto', !anim);
+  s.classList.remove('in');
+  s.innerHTML = h;
+  if (anim) { s.getBoundingClientRect(); requestAnimationFrame(() => s.classList.add('in')); } else s.classList.add('in');
+}
+function tipGraf(e) {
+  const t = e.target.closest && e.target.closest('.hit'), tip = $('#gTip'), s = $('#graf');
+  s.querySelectorAll('.bar.hv').forEach(b => b.classList.remove('hv'));
+  if (!t) { tip.hidden = true; return; }
+  const i = +t.dataset.i, x = G.datos[i]; if (!x) return;
+  const bar = s.querySelector(`.bar[data-i="${i}"]`); if (bar) bar.classList.add('hv');
+  const { m, bw, ih, ymax } = G.geo;
+  tip.innerHTML = `<b class="num">${fmm(x.v)} mm</b><span>${esc(x.lab)}${G.modo === 'barras' ? ` · acumulado ${fmm(G.cum[i])} mm` : ''}</span>`;
+  tip.hidden = false;
+  const W = s.clientWidth, cx = m.l + bw * i + bw / 2, tw = tip.offsetWidth;
+  tip.style.left = Math.min(Math.max(cx, tw / 2 + 4), W - tw / 2 - 4) + 'px';
+  tip.style.top = (m.t + ih - x.v / ymax * ih - 10) + 'px';
+}
+function clicGraf(e) {
+  const t = e.target.closest && e.target.closest('.hit'); if (!t) return;
+  const x = G.datos[+t.dataset.i]; if (!x) return;
+  if (x.nivel === 'mes') { S.periodo.tipo = 'mes'; S.periodo.ancla = x.a; }
+  else if (x.nivel === 'dia') { S.periodo.tipo = 'dia'; S.periodo.ancla = x.a; }
+  else if (x.nivel === 'pluv') { seleccionar(x.pid); return; }
+  $('#gTip').hidden = true; guardarUI(); refrescar();
+}
+
+/* ================= clima (Open-Meteo, cada 20 minutos) ================= */
+const WX = { 0: ['Despejado', 'sol'], 1: ['Mayormente despejado', 'sol'], 2: ['Parcialmente nublado', 'nub-sol'], 3: ['Nublado', 'nube'], 45: ['Niebla', 'niebla'], 48: ['Niebla con escarcha', 'niebla'], 51: ['Llovizna débil', 'llovizna'], 53: ['Llovizna', 'llovizna'], 55: ['Llovizna intensa', 'llovizna'], 56: ['Llovizna helada', 'llovizna'], 57: ['Llovizna helada', 'llovizna'], 61: ['Lluvia débil', 'lluvia'], 63: ['Lluvia', 'lluvia'], 65: ['Lluvia fuerte', 'lluvia'], 66: ['Lluvia helada', 'lluvia'], 67: ['Lluvia helada', 'lluvia'], 71: ['Nevada débil', 'nieve'], 73: ['Nevada', 'nieve'], 75: ['Nevada fuerte', 'nieve'], 77: ['Granos de nieve', 'nieve'], 80: ['Chaparrones', 'lluvia'], 81: ['Chaparrones', 'lluvia'], 82: ['Chaparrones fuertes', 'lluvia'], 85: ['Chaparrones de nieve', 'nieve'], 86: ['Chaparrones de nieve', 'nieve'], 95: ['Tormenta', 'tormenta'], 96: ['Tormenta con granizo', 'tormenta'], 99: ['Tormenta con granizo', 'tormenta'] };
+const wx = c => WX[c] || WX[3];
+const icoWx = (code, dia = 1) => { let k = wx(code)[1]; if (!dia) { if (k === 'sol') k = 'luna'; if (k === 'nub-sol') k = 'nub-luna'; } return `<svg class="wx" aria-hidden="true"><use href="#w-${k}"/></svg>`; };
+const rumbo = g => ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(((g % 360) + 360) % 360 / 45) % 8];
+const CADA = 20 * 60e3;
+const CL = { ts: 0, dato: null, lugar: '', pos: null, cargando: false };
+function posClima() {
+  return new Promise(res => {
+    const fuente = S.climaFuente;
+    const cc = DB.campos.find(c => c.id === fuente) || camposVis()[0];
+    const fb = cc ? { ...centro(cc), fuente: 'campo', nombre: cc.nombre } : { lat: -34.6, lng: -58.4, fuente: 'campo', nombre: 'Buenos Aires' };
+    if (fuente !== 'gps' || !navigator.geolocation) return res(fb);
+    let listo = false;
+    const fin = v => { if (!listo) { listo = true; res(v); } };
+    setTimeout(() => fin(S.geo ? { ...S.geo, fuente: 'gps' } : fb), 9000);
+    navigator.geolocation.getCurrentPosition(p => { S.geo = { lat: p.coords.latitude, lng: p.coords.longitude }; fin({ ...S.geo, fuente: 'gps' }); },
+      () => fin(S.geo ? { ...S.geo, fuente: 'gps' } : fb), { timeout: 8000, maximumAge: 15 * 60e3 });
+  });
+}
+async function clima() {
+  if (CL.cargando) return; CL.cargando = true;
+  try {
+    const pos = await posClima();
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(4)}&longitude=${pos.lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,is_day&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=7&wind_speed_unit=kmh`;
+    const r = await fetch(u, { cache: 'no-store' });
+    if (!r.ok) throw new Error('clima');
+    const j = await r.json();
+    if (!j.current || !j.daily || !j.hourly) throw new Error('clima');
+    CL.dato = j; CL.ts = Date.now();
+    const mismo = CL.pos && Math.abs(CL.pos.lat - pos.lat) < .02 && Math.abs(CL.pos.lng - pos.lng) < .02;
+    CL.pos = pos;
+    if (pos.fuente !== 'gps') CL.lugar = pos.nombre;
+    else if (!mismo || !CL.lugar) { CL.lugar = 'Mi ubicación'; nombreLugar(pos); }
+    pintarClima();
+  } catch (e) {
+    if (!CL.dato) $('#clima').innerHTML = `<div class="c-err"><svg class="wx"><use href="#w-nube"/></svg><span>No se pudo obtener el clima.</span><button class="btn-s" data-act="climaref">Reintentar</button></div>`;
+  }
+  CL.cargando = false;
+}
+async function nombreLugar(pos) {
+  try {
+    const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${pos.lat}&longitude=${pos.lng}&localityLanguage=es`);
+    const j = await r.json();
+    const n = [j.city || j.locality, j.principalSubdivision].filter(Boolean).join(', ');
+    if (n) { CL.lugar = n; const b = $('#cLugar'); if (b) b.textContent = n; }
+  } catch (e) { /* queda «Mi ubicación» */ }
+}
+function pintarClima() {
+  const d = CL.dato; if (!d) return;
+  const cu = d.current, dl = d.daily, hr = d.hourly;
+  let i0 = hr.time.findIndex(t => t >= cu.time.slice(0, 13) + ':00'); if (i0 < 0) i0 = 0;
+  const horas = []; for (let i = i0; i < Math.min(hr.time.length, i0 + 12); i++) horas.push(i);
+  $('#clima').innerHTML = `
+  <div class="c-loc"><button class="c-lugar" data-act="climaloc" aria-label="Elegir ubicación del clima"><svg><use href="#i-pin"/></svg><span><b id="cLugar">${esc(CL.lugar)}</b><small id="cAct"></small></span><svg class="chd"><use href="#i-chd"/></svg></button></div>
+  <div class="c-now">${icoWx(cu.weather_code, cu.is_day).replace('class="wx"', 'class="wx" style="width:54px;height:54px"')}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small>Máx ${Math.round(dl.temperature_2m_max[0])}° · Mín ${Math.round(dl.temperature_2m_min[0])}°</small><small>Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
+  <div class="c-det"><span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-wind"/></svg>Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h ${rumbo(cu.wind_direction_10m)}</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
+  <div class="c-hrs">${horas.map((i, k) => `<div class="h${k === 0 ? ' ah' : ''}"><span>${k === 0 ? 'Ahora' : hr.time[i].slice(11, 13) + ' h'}</span>${icoWx(hr.weather_code[i], hr.is_day[i])}<b class="num">${Math.round(hr.temperature_2m[i])}°</b><em class="num">${hr.precipitation_probability[i] >= 10 ? hr.precipitation_probability[i] + '%' : ''}</em></div>`).join('')}</div>
+  <div class="c-sem">${dl.time.map((t, i) => `<div class="d${i === 0 ? ' ah' : ''}"><span>${i === 0 ? 'Hoy' : cap(D3[parse(t).getDay()])}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}°</b><small class="num">${Math.round(dl.temperature_2m_min[i])}°</small><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`).join('')}</div>`;
+  tickClima();
+}
+function tickClima() {
+  const el = $('#cAct'); if (!el || !CL.ts) return;
+  const min = Math.floor((Date.now() - CL.ts) / 60e3), rest = Math.max(0, Math.ceil((CL.ts + CADA - Date.now()) / 60e3));
+  el.textContent = `${min < 1 ? 'Actualizado recién' : `Hace ${min} min`} · próxima en ${rest} min`;
+}
+setInterval(tickClima, 30e3);
+setInterval(() => { clima(); if (S.sat !== 'none') capaSatelite(); }, CADA);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - CL.ts > CADA) clima(); });
+
+/* ================= KML / KMZ ================= */
+const coords = t => String(t || '').replace(/\s*,\s*/g, ',').trim().split(/\s+/).map(s => s.split(',').map(Number)).filter(a => a.length >= 2 && isFinite(a[0]) && isFinite(a[1])).map(a => [+a[0].toFixed(7), +a[1].toFixed(7)]);
+const cerrar = r => { const a = r[0], b = r[r.length - 1]; return (a[0] === b[0] && a[1] === b[1]) ? r : [...r, a]; };
+function leerKML(txt, archivo) {
+  const x = new DOMParser().parseFromString(txt, 'application/xml');
+  if (x.getElementsByTagName('parsererror').length) throw new Error(`${archivo}: no es un KML válido`);
+  const T = (el, n) => Array.from(el.getElementsByTagNameNS('*', n));
+  const hijo = (el, n) => Array.from(el.children).find(e => e.localName === n);
+  const doc = T(x, 'Document')[0];
+  const nombre = ((doc && hijo(doc, 'name')?.textContent) || '').trim() || archivo.replace(/\.(kml|kmz)$/i, '');
+  let lotes = [];
+  const pts = [], lineas = [];
+  const dentroDe = (el, n) => { for (let e = el.parentElement; e; e = e.parentElement) if (e.localName === n) return true; return false; };
+  T(x, 'Placemark').forEach(pm => {
+    let nm = (hijo(pm, 'name')?.textContent || '').trim();
+    if (!nm) { const sd = T(pm, 'SimpleData').concat(T(pm, 'Data')).find(e => /lote|nombre|name|^id$/i.test(e.getAttribute('name') || '')); if (sd) nm = sd.textContent.trim(); }
+    const polys = T(pm, 'Polygon');
+    polys.forEach((pg, i) => {
+      const ob = T(pg, 'outerBoundaryIs')[0], co = T(ob || pg, 'coordinates')[0];
+      const r = coords(co && co.textContent);
+      if (r.length >= 3) { const ring = cerrar(r); if (ring.length >= 4) lotes.push({ id: uid(), nombre: (nm || String(lotes.length + 1)) + (polys.length > 1 ? ` (${i + 1})` : ''), ring }); }
+    });
+    T(pm, 'LinearRing').filter(lr => !dentroDe(lr, 'Polygon')).forEach(lr => { const r = coords(T(lr, 'coordinates')[0]?.textContent); if (r.length >= 3) lotes.push({ id: uid(), nombre: nm || String(lotes.length + 1), ring: cerrar(r) }); });
+    T(pm, 'LineString').forEach(lsn => {
+      const r = coords(T(lsn, 'coordinates')[0]?.textContent);
+      if (r.length >= 4 && distM(r[0], r[r.length - 1]) < 50) lotes.push({ id: uid(), nombre: nm || String(lotes.length + 1), ring: cerrar(r) });
+      else if (r.length >= 2) lineas.push(r);
+    });
+    T(pm, 'Point').forEach(pt => { const r = coords(T(pt, 'coordinates')[0]?.textContent); if (r[0]) pts.push({ nombre: nm || `Pluviómetro ${pts.length + 1}`, lng: r[0][0], lat: r[0][1] }); });
+  });
+  // un polígono que contiene a otros lotes es el perímetro del campo, no un lote
+  let perimetro = [];
+  if (lotes.length >= 3) {
+    const fs = lotes.map(l => seguro(() => turf.polygon([l.ring]))), ar = fs.map(f => f ? turf.area(f) : 0);
+    const per = new Set();
+    lotes.forEach((l, i) => {
+      if (!fs[i]) return;
+      let n = 0;
+      lotes.forEach((o, j) => { if (i !== j && fs[j] && ar[j] < ar[i] * .8 && seguro(() => turf.booleanPointInPolygon(puntoInterior(fs[j]), fs[i]))) n++; });
+      if (n >= 2) per.add(i);
+    });
+    perimetro = [...per].map(i => lotes[i].ring);
+    lotes = lotes.filter((l, i) => !per.has(i));
+  }
+  if (!lotes.length && !pts.length) throw new Error(`${archivo}: no tiene lotes (polígonos) ni puntos`);
+  return { nombre, lotes, pts, perimetro, lineas };
+}
+function aplicarKML(res) {
+  const habiaDemo = DB.campos.some(c => c.demo);
+  quitarDemo();
+  let c = DB.campos.find(x => x.nombre.toLowerCase() === res.nombre.toLowerCase());
+  if (c && res.lotes.length) { c.lotes = res.lotes; c.perimetro = res.perimetro; c.lineas = res.lineas; }
+  else if (!c) {
+    if (!res.lotes.length) throw new Error(`${res.nombre}: el KML solo tiene puntos; importá primero el de los lotes`);
+    c = { id: uid(), nombre: res.nombre, lotes: res.lotes, perimetro: res.perimetro, lineas: res.lineas }; DB.campos.push(c);
+  }
+  let nuevos = 0;
+  res.pts.forEach(pt => {
+    if (!DB.pluvios.some(p => p.campoId === c.id && distM([p.lng, p.lat], [pt.lng, pt.lat]) < 15)) { DB.pluvios.push({ id: uid(), campoId: c.id, nombre: pt.nombre.slice(0, 40), lat: pt.lat, lng: pt.lng, area: null }); nuevos++; }
+  });
+  S.campoId = c.id; S.sel = null; geoVer++; regVer++;
+  return { c, nuevos, habiaDemo };
+}
+async function importarArchivos(files) {
+  let ultimo = null;
+  for (const f of files) {
+    try {
+      if (/\.json$/i.test(f.name)) { await restaurar(f); continue; }
+      let txt;
+      if (/\.kmz$/i.test(f.name)) {
+        const z = await JSZip.loadAsync(f);
+        const k = Object.values(z.files).find(e => /\.kml$/i.test(e.name));
+        if (!k) throw new Error(`${f.name}: el KMZ no contiene un KML`);
+        txt = await k.async('string');
+      } else if (/\.kml$/i.test(f.name)) txt = await f.text();
+      else throw new Error(`${f.name}: formato no admitido (usá KML o KMZ)`);
+      ultimo = aplicarKML(leerKML(txt, f.name));
+      toast(`${ultimo.c.nombre}: ${ultimo.c.lotes.length} lotes${ultimo.c.perimetro.length ? ', perímetro' : ''}${ultimo.c.lineas.length ? `, ${ultimo.c.lineas.length} caminos o líneas` : ''}${ultimo.nuevos ? ` y ${ultimo.nuevos} pluviómetros` : ''} importados`, 'ok');
+    } catch (e) { toast(e.message || 'No se pudo leer el archivo', 'err'); }
+  }
+  if (ultimo) {
+    guardar(); guardarUI(); refrescar(); ajustar();
+    if (!pluvs(ultimo.c).length) setTimeout(() => toast('Ahora tocá «Agregar pluviómetro» para ubicarlos en el mapa'), 3400);
+  }
+}
+async function restaurar(f) {
+  const j = norm(JSON.parse(await f.text()));
+  if (!j.campos.length) throw new Error('La copia no tiene campos');
+  if (!await confirmar('Restaurar copia', `Se reemplazan todos los datos actuales por ${j.campos.length} campos y ${j.registros.length} registros de la copia.`, 'Restaurar', false)) return;
+  const rev = DB.rev; DB = j; DB.rev = rev; S.campoId = DB.campos[0].id; S.sel = null; geoVer++; regVer++;
+  guardar(); refrescar(); ajustar(); toast('Copia restaurada', 'ok');
+}
+function descargar(nombre, txt, tipo) {
+  const u = URL.createObjectURL(new Blob([txt], { type: tipo }));
+  const a = document.createElement('a'); a.href = u; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 3000);
+}
+function exportarCSV() {
+  const pp = new Map(DB.pluvios.map(p => [p.id, p])), cc = new Map(DB.campos.map(c => [c.id, c]));
+  const q = s => `"${String(s).replace(/"/g, '""')}"`;
+  const filas = DB.registros.slice().sort((a, b) => a.fecha.localeCompare(b.fecha)).map(r => { const p = pp.get(r.pluvioId); const c = p && cc.get(p.campoId); return [r.fecha, q(c ? c.nombre : ''), q(p ? p.nombre : ''), String(r.mm).replace('.', ','), q(r.obs)].join(';'); });
+  descargar(`lluvias-${hoy()}.csv`, '﻿' + ['fecha;campo;pluviometro;mm;observacion', ...filas].join('\r\n'), 'text/csv;charset=utf-8');
+}
+
+/* ================= popovers, calendario, modal, aviso ================= */
+let popAnchor = null, CAL = null;
+function abrirPop(anchor, html) { const p = $('#pop'); p.innerHTML = html; p.hidden = false; popAnchor = anchor; posPop(); }
+function posPop() {
+  const p = $('#pop'); if (p.hidden || !popAnchor || !popAnchor.isConnected) return;
+  const r = popAnchor.getBoundingClientRect(), pw = p.offsetWidth, ph = p.offsetHeight;
+  let x = r.left, y = r.bottom + 6;
+  if (x + pw > innerWidth - 8) x = innerWidth - pw - 8;
+  if (x < 8) x = 8;
+  if (y + ph > innerHeight - 8) y = Math.max(8, r.top - ph - 6);
+  p.style.left = x + 'px'; p.style.top = y + 'px';
+}
+function cerrarPop() { $('#pop').hidden = true; popAnchor = null; CAL = null; }
+document.addEventListener('pointerdown', e => {
+  const p = $('#pop'); if (p.hidden) return;
+  if (p.contains(e.target) || (popAnchor && popAnchor.contains(e.target))) return;
+  cerrarPop();
+}, true);
+window.addEventListener('resize', () => { posPop(); });
+document.addEventListener('scroll', posPop, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#pop').hidden) cerrarPop(); else if (S.tool) salirHerr(); else if (S.sel) cerrarFicha(); } });
+
+function abrirCal(anchor, o) {
+  CAL = { ...o, vista: parse(o.valor || o.desde || hoy()), ini: null, anchor };
+  CAL.vista.setDate(1); pintarCal();
+}
+function diasLluvia(y, m) {
+  const s = new Set(), pre = `${y}-${pad(m + 1)}`;
+  camposVis().flatMap(c => pluvs(c)).forEach(p => { const mp = idx().get(p.id); if (mp) for (const [f, v] of mp) if (v > 0 && f.startsWith(pre)) s.add(f); });
+  return s;
+}
+function pintarCal() {
+  const v = CAL.vista, y = v.getFullYear(), m = v.getMonth();
+  const off = (new Date(y, m, 1).getDay() + 6) % 7, nd = new Date(y, m + 1, 0).getDate(), ll = diasLluvia(y, m), h = hoy();
+  let cel = ''; for (let i = 0; i < off; i++) cel += '<span></span>';
+  for (let d = 1; d <= nd; d++) {
+    const f = `${y}-${pad(m + 1)}-${pad(d)}`;
+    let cl = f === h ? ' hoy' : '';
+    if (CAL.modo === 'rango') {
+      const a = CAL.ini || CAL.desde, b = CAL.ini ? null : CAL.hasta;
+      if (a && b && f > a && f < b) cl += ' rng';
+      if (f === a || f === b) cl += ' sel';
+    } else if (f === CAL.valor) cl += ' sel';
+    if (f > h) cl += ' fut';
+    cel += `<button type="button" class="cd${cl}" data-act="caldia" data-v="${f}"${CAL.max && f > CAL.max ? ' disabled' : ''}>${d}${ll.has(f) ? '<i></i>' : ''}</button>`;
+  }
+  abrirPop(CAL.anchor, `<div class="cal"><div class="cal-c"><button type="button" class="ico" data-act="calmes" data-v="-1" aria-label="Mes anterior"><svg><use href="#i-chl"/></svg></button><b>${cap(MES[m])} ${y}</b><button type="button" class="ico" data-act="calmes" data-v="1" aria-label="Mes siguiente"><svg><use href="#i-chr"/></svg></button></div><div class="cal-s">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<span>${x}</span>`).join('')}</div><div class="cal-g">${cel}</div><div class="cal-p">${CAL.modo === 'rango' ? `<span>${CAL.ini ? 'Elegí la fecha final' : 'Elegí la fecha inicial'}</span>` : '<span><i></i>día con lluvia</span>'}<button type="button" class="lnk" data-act="caldia" data-v="${h}">Hoy</button></div></div>`);
+}
+function popAnios(anchor) {
+  const ys = DB.registros.map(r => +r.fecha.slice(0, 4)); const ya = new Date().getFullYear();
+  const min = Math.min(ya - 2, ...ys), act = parse(S.periodo.ancla).getFullYear();
+  let b = ''; for (let y = ya; y >= min; y--) b += `<button type="button" class="${y === act ? 'on' : ''}" data-act="anio" data-v="${y}">${y}</button>`;
+  abrirPop(anchor, `<div class="anios">${b}</div>`);
+}
+function modal(html) {
+  return new Promise(res => {
+    const m = $('#modal'), box = m.firstElementChild; box.innerHTML = html; m.hidden = false;
+    let hecho = false;
+    const fin = v => { if (hecho) return; hecho = true; m.hidden = true; m.onclick = null; document.removeEventListener('keydown', k, true); res(v); };
+    const k = e => { if (e.key === 'Escape') { e.stopPropagation(); fin(null); } };
+    document.addEventListener('keydown', k, true);
+    m.onclick = e => { if (e.target === m) return fin(null); const b = e.target.closest('[data-m]'); if (!b) return; if (b.dataset.m === 'ok') { const i = box.querySelector('input'); fin(i ? i.value : true); } else fin(null); };
+    const f = box.querySelector('form'); if (f) f.onsubmit = e => { e.preventDefault(); fin(box.querySelector('input').value); };
+    setTimeout(() => (box.querySelector('input') || box.querySelector('[data-m=ok]'))?.focus(), 30);
+  });
+}
+const confirmar = (t, x, ok = 'Eliminar', peligro = true) => modal(`<h3>${esc(t)}</h3><p>${esc(x)}</p><div class="m-b"><button class="btn-s" data-m="no">Cancelar</button><button class="btn-p${peligro ? ' peligro' : ''}" data-m="ok">${esc(ok)}</button></div>`).then(v => v === true);
+const pedirTexto = (t, lab, val, tipo = 'text', nota = '') => modal(`<form><h3>${esc(t)}</h3>${nota ? `<p>${esc(nota)}</p>` : ''}<div class="fld"><label class="eti" for="mIn">${esc(lab)}</label><input id="mIn" class="in" type="${tipo === 'password' ? 'password' : 'text'}" value="${esc(val)}" autocomplete="off" maxlength="60"></div><div class="m-b"><button type="button" class="btn-s" data-m="no">Cancelar</button><button type="submit" class="btn-p" data-m="ok">Aceptar</button></div></form>`).then(v => (v === null || v === true) ? null : String(v).trim());
+let tToast = null;
+function toast(msg, tipo = '') {
+  const t = $('#toast');
+  t.className = 'toast glass ' + tipo;
+  t.innerHTML = `<svg><use href="#i-${tipo === 'err' ? 'x' : tipo === 'ok' ? 'check' : 'drop'}"/></svg><span>${esc(msg)}</span>`;
+  t.hidden = false; clearTimeout(tToast); tToast = setTimeout(() => { t.hidden = true; }, 3400);
+}
+
+/* ================= acciones ================= */
+const op = (act, v, titulo, sub, on, extra = '') => `<div class="op-fila"><button class="op${on ? ' on' : ''}" data-act="${act}" data-v="${esc(v)}"><span><b>${titulo}</b>${sub ? `<small>${sub}</small>` : ''}</span><svg class="ck"><use href="#i-check"/></svg></button>${extra}</div>`;
+const A = {
+  ptipo: b => setTipo(b.dataset.v),
+  pprev: () => mover(-1), pnext: () => mover(1),
+  pcal: b => {
+    const t = S.periodo.tipo;
+    if (t === 'anio') return popAnios(b);
+    if (t === 'rango') return abrirCal(b, { modo: 'rango', desde: S.periodo.desde, hasta: S.periodo.hasta, onPick: (x, y) => { S.periodo.desde = x; S.periodo.hasta = y; refrescar(); } });
+    abrirCal(b, { valor: S.periodo.ancla, onPick: f => { S.periodo.ancla = f; refrescar(); } });
+  },
+  anio: b => { S.periodo.ancla = `${b.dataset.v}-01-01`; cerrarPop(); refrescar(); },
+  caldia: b => {
+    if (!CAL) return; const f = b.dataset.v;
+    if (CAL.max && f > CAL.max) return;
+    if (CAL.modo === 'rango') {
+      if (!CAL.ini) { CAL.ini = f; CAL.vista = parse(f); CAL.vista.setDate(1); return pintarCal(); }
+      const x = CAL.ini < f ? CAL.ini : f, y = CAL.ini < f ? f : CAL.ini, cb = CAL.onPick; cerrarPop(); return cb(x, y);
+    }
+    const cb = CAL.onPick; cerrarPop(); cb(f);
+  },
+  calmes: b => { if (!CAL) return; CAL.vista = new Date(CAL.vista.getFullYear(), CAL.vista.getMonth() + +b.dataset.v, 1); pintarCal(); },
+  campos: b => {
+    const lista = DB.campos.map(c => op('campo', c.id, esc(c.nombre), `${c.lotes.length} lotes · ${fha(haLotes(c))} ha · ${pluvs(c).length} pluviómetros${c.demo ? ' · ejemplo' : ''}`, !esTodos() && c.id === S.campoId,
+      S.edit ? `<button class="ico sm" data-act="cren" data-v="${esc(c.id)}" aria-label="Renombrar"><svg><use href="#i-edit"/></svg></button><button class="ico sm" data-act="cdel" data-v="${esc(c.id)}" aria-label="Eliminar campo"><svg><use href="#i-trash"/></svg></button>` : '')).join('');
+    const todos = DB.campos.length > 1 ? op('campo', TODOS, 'Todos los campos', `${DB.campos.length} campos en un solo mapa`, esTodos()) : '';
+    abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${todos}${lista}</div><div class="pie-pop"><button class="lnk" data-act="importar">Importar otro campo (KML o KMZ)</button></div>`);
+  },
+  campo: b => { S.campoId = b.dataset.v; S.sel = null; S.serie = 'campo'; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); if (S.climaFuente !== 'gps') clima(); },
+  cren: async b => { const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop(); const n = await pedirTexto('Renombrar campo', 'Nombre', c.nombre); if (n) { c.nombre = n; guardar(); refrescar(); } },
+  cdel: async b => {
+    const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop();
+    if (!await confirmar('Eliminar campo', `Se eliminan ${c.nombre}, sus ${pluvs(c).length} pluviómetros y todos sus registros de lluvia.`)) return;
+    const pids = new Set(pluvs(c).map(p => p.id));
+    DB.borrados.push(c.id, ...pids, ...DB.registros.filter(r => pids.has(r.pluvioId)).map(r => r.id));
+    DB.campos = DB.campos.filter(x => x.id !== c.id); DB.pluvios = DB.pluvios.filter(p => !pids.has(p.id)); DB.registros = DB.registros.filter(r => !pids.has(r.pluvioId));
+    S.campoId = DB.campos[0]?.id || null; S.sel = null; geoVer++; regVer++; guardar(); guardarUI(); refrescar(); ajustar();
+  },
+  serie: b => {
+    const lista = camposVis().flatMap(c => pluvs(c).map(p => op('serieop', p.id, esc(p.nombre), `${esTodos() ? esc(c.nombre) + ' · ' : ''}${fha(sectores(c).por[p.id]?.ha)} ha`, S.serie === p.id))).join('');
+    abrirPop(b, `<div class="op-g"><span class="eti">Serie del gráfico</span>${op('serieop', 'campo', esTodos() ? 'Promedio ponderado de todos' : 'Promedio ponderado del campo', 'cada pluviómetro pesa según su área', S.serie === 'campo')}${lista}</div>`);
+  },
+  serieop: b => { S.serie = b.dataset.v; cerrarPop(); renderEstad(); },
+  capas: b => abrirPop(b, `<div class="op-g"><span class="eti">Colorear según la lluvia del período</span>${op('capa', 'sectores', 'Área de cada pluviómetro', 'polígonos por cercanía, recortados por lote', S.capa === 'sectores')}${op('capa', 'lotes', 'Promedio por lote', 'ponderado por la superficie de cada área', S.capa === 'lotes')}${op('capa', 'contorno', 'Sin color', 'solo contornos y pluviómetros', S.capa === 'contorno')}</div><div class="op-g"><span class="eti">Mostrar</span>${op('ver', 'lotes', 'Contornos de lotes', 'la división de lotes del KML', S.ver.lotes)}${op('ver', 'nombres', 'Nombres de lotes', '', S.ver.nombres)}${op('ver', 'kml', 'Perímetro y caminos del KML', 'si el archivo los trae', S.ver.kml)}</div><div class="op-g"><span class="eti">Satélite (superpuesto)</span>${op('sat', 'none', 'Sin satélite', '', S.sat === 'none')}${op('sat', 'goes', 'Nubes · infrarrojo GOES', 'mismo satélite que usa el SMN, cada 10 min', S.sat === 'goes')}${op('sat', 'imerg', 'Lluvia estimada · NASA IMERG', 'precipitación estimada por satélite', S.sat === 'imerg')}</div><div class="pie-pop"><a class="lnk" href="https://www.smn.gob.ar/satelite" target="_blank" rel="noopener">Abrir el satélite del SMN</a></div>`),
+  capa: b => { S.capa = b.dataset.v; cerrarPop(); guardarUI(); refrescar(); },
+  ver: b => { const k = b.dataset.v; S.ver[k] = !S.ver[k]; b.classList.toggle('on', S.ver[k]); guardarUI(); refrescar(); },
+  agregargps: () => {
+    if (!navigator.geolocation) { toast('Este dispositivo no informa la ubicación', 'err'); return; }
+    toast('Buscando tu ubicación…');
+    navigator.geolocation.getCurrentPosition(pos => crearPluvio(L.latLng(pos.coords.latitude, pos.coords.longitude)), () => toast('No se pudo obtener la ubicación. Revisá el permiso del navegador.', 'err'), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  },
+  sat: b => { S.sat = b.dataset.v; cerrarPop(); guardarUI(); capaSatelite(); },
+  editar: () => { S.edit = !S.edit; if (!S.edit) salirHerr(); refrescar(); if (S.edit) toast('Edición: arrastrá los pluviómetros o tocá uno para trazar su área'); },
+  nuevo: () => iniciarAgregar(),
+  ubic: () => miUbicacion(),
+  fcerrar: () => cerrarFicha(),
+  mmmenos: () => { const i = $('#fMM'); const v = Math.max(0, (parseFloat(i.value.replace(',', '.')) || 0) - .5); i.value = S.fMM = fmm(v); },
+  mmmas: () => { const i = $('#fMM'); const v = (parseFloat(i.value.replace(',', '.')) || 0) + .5; i.value = S.fMM = fmm(v); },
+  mmset: b => { const i = $('#fMM'); i.value = S.fMM = b.dataset.v; i.focus(); },
+  fdia: b => { S.fFecha = b.dataset.v; renderFicha(); },
+  fcal: b => abrirCal(b, { valor: S.fFecha, max: hoy(), onPick: f => { S.fFecha = f; renderFicha(); } }),
+  hedit: b => { const r = DB.registros.find(x => x.id === b.dataset.id); if (!r) return; S.fFecha = r.fecha; S.fMM = fmm(r.mm); S.fObs = r.obs; renderFicha(); $('#fMM').focus(); },
+  hdel: async b => {
+    const r = DB.registros.find(x => x.id === b.dataset.id); if (!r) return;
+    if (!await confirmar('Eliminar registro', `Se elimina el registro de ${fmm(r.mm)} mm del ${txFecha(r.fecha)}.`)) return;
+    DB.registros = DB.registros.filter(x => x.id !== r.id); DB.borrados.push(r.id); regVer++; guardar(); refrescar();
+  },
+  verserie: b => { S.serie = b.dataset.v; renderEstad(); $('#estad').scrollIntoView({ behavior: 'smooth' }); },
+  rkp: b => seleccionar(b.dataset.v),
+  area: () => iniciarArea(),
+  areaauto: () => { const p = DB.pluvios.find(x => x.id === S.sel); if (p) { p.area = null; geoVer++; guardar(); refrescar(); } },
+  pdel: async () => {
+    const p = DB.pluvios.find(x => x.id === S.sel); if (!p) return;
+    const n = DB.registros.filter(r => r.pluvioId === p.id).length;
+    if (!await confirmar('Eliminar pluviómetro', `Se elimina ${p.nombre}${n ? ` y sus ${n} registros` : ''}. Su área pasa a los pluviómetros vecinos.`)) return;
+    DB.borrados.push(p.id, ...DB.registros.filter(r => r.pluvioId === p.id).map(r => r.id));
+    DB.pluvios = DB.pluvios.filter(x => x.id !== p.id); DB.registros = DB.registros.filter(r => r.pluvioId !== p.id);
+    S.sel = null; geoVer++; regVer++; guardar(); refrescar();
+  },
+  herrdeshacer: () => { S.dibujo.pop(); dibujarTrazo(); },
+  herrok: () => terminarArea(),
+  herrno: () => { salirHerr(); refrescar(); },
+  herrsalir: () => salirHerr(),
+  importar: () => { cerrarPop(); $('#fArchivo').click(); },
+  exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>`),
+  csv: () => { cerrarPop(); exportarCSV(); },
+  json: () => { cerrarPop(); descargar(`pluvia-respaldo-${hoy()}.json`, JSON.stringify(DB), 'application/json'); },
+  quitardemo: async () => { if (!await confirmar('Quitar el ejemplo', 'Se borra el campo de ejemplo y sus lluvias simuladas.', 'Quitar')) return; quitarDemo(); S.campoId = DB.campos[0]?.id || null; S.sel = null; guardar(); refrescar(); },
+  climaloc: b => abrirPop(b, `<div class="op-g"><span class="eti">Clima para</span>${op('climasrc', 'gps', 'Mi ubicación', 'GPS del dispositivo', S.climaFuente === 'gps')}${DB.campos.map(c => op('climasrc', c.id, esc(c.nombre), 'centro del campo', S.climaFuente === c.id)).join('')}</div><div class="pie-pop"><button class="lnk" data-act="climaref">Actualizar ahora</button></div>`),
+  climasrc: b => { S.climaFuente = b.dataset.v; cerrarPop(); guardarUI(); CL.lugar = ''; clima(); },
+  climaref: () => { cerrarPop(); clima(); }
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
+  const f = A[b.dataset.act]; if (!f) return;
+  const esAnclaPop = ['pcal', 'campos', 'serie', 'capas', 'exportar', 'climaloc', 'fcal'].includes(b.dataset.act);
+  if (esAnclaPop && popAnchor === b && !$('#pop').hidden) { cerrarPop(); return; }
+  e.preventDefault(); f(b, e);
+});
+document.addEventListener('submit', e => { if (e.target.id === 'fForm') { e.preventDefault(); guardarRegistro(); } });
+document.addEventListener('input', e => { if (e.target.id === 'fMM') S.fMM = e.target.value; if (e.target.id === 'fObs') S.fObs = e.target.value; });
+document.addEventListener('change', e => {
+  if (e.target.id === 'fNom') { const p = DB.pluvios.find(x => x.id === S.sel); const n = e.target.value.trim(); if (p && n) { p.nombre = n.slice(0, 40); guardar(); renderMapa(); renderEstad(false); } }
+  if (e.target.id === 'fArchivo') { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importarArchivos(fs); }
+});
+
+/* arrastrar y soltar KML sobre el mapa */
+(() => {
+  const w = $('#mapaWrap'), z = $('#soltar'); let n = 0;
+  const tieneArchivos = e => [...(e.dataTransfer?.types || [])].includes('Files');
+  w.addEventListener('dragenter', e => { if (!tieneArchivos(e)) return; e.preventDefault(); n++; z.hidden = false; });
+  w.addEventListener('dragover', e => { if (tieneArchivos(e)) e.preventDefault(); });
+  w.addEventListener('dragleave', () => { n = Math.max(0, n - 1); if (!n) z.hidden = true; });
+  w.addEventListener('drop', e => { if (!tieneArchivos(e)) return; e.preventDefault(); n = 0; z.hidden = true; importarArchivos([...e.dataTransfer.files]); });
+})();
+
+/* gráfico: interacción */
+(() => {
+  const s = $('#graf');
+  s.addEventListener('pointermove', tipGraf);
+  s.addEventListener('pointerleave', () => { $('#gTip').hidden = true; s.querySelectorAll('.bar.hv').forEach(b => b.classList.remove('hv')); });
+  s.addEventListener('click', clicGraf);
+})();
+
+/* ================= ciclo de render ================= */
+function refrescar() {
+  if (!esTodos() && !DB.campos.some(c => c.id === S.campoId) && DB.campos.length) S.campoId = DB.campos[0].id;
+  renderMapa(); renderOverlays(); renderLeyenda(); renderFicha(); renderEstad();
+}
+
+async function iniciar() {
+  if (!window.L || !window.turf) {
+    document.body.insertAdjacentHTML('afterbegin', '<p style="padding:16px;color:#ff6b6b">No se pudieron cargar las librerías del mapa. Revisá la conexión a internet y recargá.</p>');
+    return;
+  }
+  iniciarMapa();
+  await cargar();
+  const ui = seguro(() => JSON.parse(ls.get(LS_UI) || '{}')) || {};
+  S.campoId = (ui.campoId === TODOS && DB.campos.length > 1) || DB.campos.some(c => c.id === ui.campoId) ? ui.campoId : DB.campos[0]?.id || null;
+  if (ui.ver && typeof ui.ver === 'object') ['lotes', 'nombres', 'kml'].forEach(k => { if (typeof ui.ver[k] === 'boolean') S.ver[k] = ui.ver[k]; });
+  if (['dia', 'semana', 'mes', 'anio'].includes(ui.tipo)) S.periodo.tipo = ui.tipo;
+  if (['sectores', 'lotes', 'contorno'].includes(ui.capa)) S.capa = ui.capa;
+  if (['none', 'goes', 'imerg'].includes(ui.sat)) S.sat = ui.sat;
+  if (ui.clima && (ui.clima === 'gps' || DB.campos.some(c => c.id === ui.clima))) S.climaFuente = ui.clima;
+  refrescar(); ajustar(); capaSatelite(); clima();
+  new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
+  window.__pluvia = { DB: () => DB, S, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
+}
+iniciar();
+})();

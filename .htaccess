@@ -1,4 +1,4 @@
-# Pluvia · Rodma Sistemas — reglas de seguridad del sitio
+# Pluvia · rodma.dev — reglas de seguridad del sitio
 Options -Indexes
 <IfModule mod_rewrite.c>
   RewriteEngine On

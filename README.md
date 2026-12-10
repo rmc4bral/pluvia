@@ -1,4 +1,4 @@
-# Pluvia v1.20 · Registro de lluvias
+# Pluvia v1.21 · Registro de lluvias
 
 ## Archivos
 - `index.html`, `style.css`, `app.js`: la aplicación.
@@ -31,4 +31,4 @@ La versión visible sale de `VERSION` en `app.js`. Al publicar una versión nuev
 Botón del cubo en la barra del mapa. El relieve sale de AWS Terrain Tiles (formato terrarium, ~30 m en Argentina) y la superficie de Esri World Imagery; el motor 3D (Three.js) y `vista3d.js` se cargan solo al abrir la vista. La exageración vertical se elige entre ×10 y ×100.
 
 ## Acceso
-Pantalla de ingreso «Rodma Sistemas». Los usuarios se guardan en `datos/usuarios.json` del servidor (contraseñas cifradas), nunca en el repositorio. El primer usuario se crea con un código de activación de un solo uso; en `api.php` solo está su huella SHA-256.
+Pantalla de ingreso «rodma.dev». Los usuarios se guardan en `datos/usuarios.json` del servidor (contraseñas cifradas), nunca en el repositorio. El primer usuario se crea con un código de activación de un solo uso; en `api.php` solo está su huella SHA-256.

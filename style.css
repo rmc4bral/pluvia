@@ -207,7 +207,7 @@ body.con-ficha .leaflet-bottom.leaflet-right{right:354px}
 .yo{width:16px;height:16px;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 0 0 0 rgba(76,180,255,.6);animation:yo 2s infinite;transform:translate(-50%,-50%)}
 @keyframes yo{70%{box-shadow:0 0 0 16px rgba(76,180,255,0)}100%{box-shadow:0 0 0 0 rgba(76,180,255,0)}}
 
-/* ---------- inicio de sesión · Rodma Sistemas ---------- */
+/* ---------- inicio de sesión · rodma.dev ---------- */
 body.bloq .vista,body.bloq .estad,body.bloq .pie{visibility:hidden}
 .login{position:fixed;inset:0;z-index:4000;display:grid;place-items:center;overflow:auto;padding:24px 16px;background:var(--bg)}
 .lg-fondo{position:fixed;inset:0;pointer-events:none;background:radial-gradient(70% 55% at 18% 8%,#1c2a3a 0%,transparent 62%),radial-gradient(60% 50% at 92% 100%,#132235 0%,transparent 60%),repeating-linear-gradient(105deg,rgba(255,255,255,.018) 0 1px,transparent 1px 22px)}

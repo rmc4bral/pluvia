@@ -1,9 +1,9 @@
-/* Pluvia v1.20 · Registro de lluvias por pluviómetro
+/* Pluvia v1.21 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.20';
+const VERSION = '1.21';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -120,7 +120,7 @@ async function cargar() {
   document.body.classList.remove('bloq');
 }
 
-/* ================= inicio de sesión · Rodma Sistemas ================= */
+/* ================= inicio de sesión · rodma.dev ================= */
 function pantallaLogin(op = {}) {
   return new Promise(resolve => {
     document.body.classList.add('bloq');
@@ -144,7 +144,7 @@ function pantallaLogin(op = {}) {
         <button class="btn-p lg-btn" type="submit" id="lgBtn">${inicial ? 'Crear usuario e ingresar' : 'Ingresar'}</button>
         <p class="lg-cookie">Usamos una única cookie necesaria para mantener tu sesión. No usamos cookies de seguimiento.</p>
       </form>
-      <p class="lg-pie">Rodma Sistemas · Pluvia v${VERSION}</p>
+      <p class="lg-pie">rodma.dev · Pluvia v${VERSION}</p>
     </main>`;
     el.hidden = false;
     const err = t => { $('#lgErr').textContent = t || ''; };

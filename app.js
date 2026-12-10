@@ -1,9 +1,9 @@
-/* Pluvia v1.11 · Registro de lluvias por pluviómetro
+/* Pluvia v1.12 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.11';
+const VERSION = '1.12';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -333,7 +333,7 @@ const htmlNav = () => `<div class="pnav"><button class="ico" data-act="pprev" ar
 const htmlPeriodo = () => `<div class="seg" role="group" aria-label="Período">${[['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes'], ['anio', 'Año'], ['rango', 'Rango']].map(([k, t]) => `<button data-act="ptipo" data-v="${k}" class="${S.periodo.tipo === k ? 'on' : ''}">${t}</button>`).join('')}</div>${htmlNav()}`;
 
 /* ================= escala de color de lluvia ================= */
-const RAMPA = ['#2a6bff', '#3a4cff', '#6a3cff', '#a03cf5', '#d43fd0', '#ff4f9a', '#ff7a4a', '#ffb43c', '#ffee5a'];
+const RAMPA = ['#e3f0fb', '#c6e0f6', '#9fcbef', '#74b2e6', '#4a96d9', '#2b79c6', '#1b5eab', '#11478d', '#082f68'];
 const RAMPA_RGB = RAMPA.map(h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; });
 const CLASES = ['Ligera', 'Moderada', 'Fuerte', 'Extrema'];
 let CORTES = [0, 5, 20, 50, 100];
@@ -394,7 +394,7 @@ const CapaLluvia = L.Layer.extend({
       if (!ws) continue;
       const v = vs / ws; if (v < .1) continue;
       const col = rgbT(tMM(v)), i = (y * w + x) * 4;
-      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = Math.round(Math.min(1, wmax * 1.7) * 190);
+      d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = Math.round(Math.min(1, wmax * 1.7) * (120 + 105 * tMM(v)));
     }
     oc.putImageData(img, 0, 0);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
@@ -842,7 +842,7 @@ function dibujarGraf(anim) {
   const ymax = niceMax(Math.max(1, G.prom || 0, ...d.map(x => x.v)));
   let acc = 0; const cum = d.map(x => (acc += x.v)); const cmax = niceMax(Math.max(1, acc));
   const bw = iw / n, w = Math.max(2, Math.min(bw * .62, 48)), y = v => m.t + ih - v / ymax * ih;
-  let h = '<defs><linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6cc6ff"/><stop offset="1" stop-color="#2f7fe0"/></linearGradient></defs>';
+  let h = '<defs><linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#74b2e6"/><stop offset="1" stop-color="#1b5eab"/></linearGradient></defs>';
   for (let i = 0; i <= 4; i++) {
     const v = ymax * i / 4, yy = y(v).toFixed(1);
     h += `<line class="${i ? 'grid' : 'base'}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text x="${m.l - 8}" y="${+yy + 4}" text-anchor="end">${fmm(v)}</text>`;
@@ -1185,7 +1185,7 @@ const A = {
     abrirPop(b, `<div class="op-g"><span class="eti">Serie del gráfico</span>${op('serieop', 'campo', esTodos() ? 'Promedio ponderado de todos' : 'Promedio ponderado del campo', 'cada pluviómetro pesa según su área', S.serie === 'campo')}${lista}</div>`);
   },
   serieop: b => { S.serie = b.dataset.v; cerrarPop(); renderEstad(); },
-  capas: b => abrirPop(b, `<div class="op-g"><span class="eti">Colorear según la lluvia del período</span>${op('capa', 'radio', 'Mapa de lluvia por radio', 'cada pluviómetro cubre su radio, con transición suave', S.capa === 'radio')}${op('capa', 'isoyetas', 'Isoyetas interpoladas', 'curvas de igual lluvia entre pluviómetros', S.capa === 'isoyetas')}${op('capa', 'sectores', 'Área de cada pluviómetro', 'polígonos por cercanía, recortados por lote', S.capa === 'sectores')}${op('capa', 'lotes', 'Promedio por lote', 'ponderado por la superficie de cada área', S.capa === 'lotes')}${op('capa', 'contorno', 'Sin color', 'solo contornos y pluviómetros', S.capa === 'contorno')}</div><div class="op-g"><span class="eti">Radio general de los pluviómetros</span><div class="chips pop-chips">${[1000, 2000, 3000, 5000, 8000, 12000].map(r => `<button type="button" data-act="radiodef" data-v="${r}" class="${DB.config.radio === r ? 'on' : ''}">${fkm(r)}</button>`).join('')}</div></div><div class="op-g"><span class="eti">Mostrar</span>${op('ver', 'lotes', 'Contornos de lotes', 'la división de lotes del KML', S.ver.lotes)}${op('ver', 'nombres', 'Nombres de lotes', '', S.ver.nombres)}${op('ver', 'kml', 'Perímetro y caminos del KML', 'si el archivo los trae', S.ver.kml)}</div><div class="op-g"><span class="eti">Mapa base</span>${op('base', 'mono', 'Satelital monocromático', 'resaltan los colores de la lluvia', S.base !== 'color')}${op('base', 'color', 'Satelital en color', '', S.base === 'color')}</div><div class="op-g"><span class="eti">Satélite (superpuesto)</span>${op('sat', 'none', 'Sin satélite', '', S.sat === 'none')}${op('sat', 'goes', 'Nubes · infrarrojo GOES', 'mismo satélite que usa el SMN, cada 10 min', S.sat === 'goes')}${op('sat', 'imerg', 'Lluvia estimada · NASA IMERG', 'precipitación estimada por satélite', S.sat === 'imerg')}</div><div class="pie-pop"><a class="lnk" href="https://www.smn.gob.ar/satelite" target="_blank" rel="noopener">Abrir el satélite del SMN</a></div>`),
+  capas: b => abrirPop(b, `<div class="op-g"><span class="eti">Colorear según la lluvia del período</span>${op('capa', 'radio', 'Mapa de lluvia por radio', 'cada pluviómetro cubre su radio, con transición suave', S.capa === 'radio')}${op('capa', 'isoyetas', 'Isoyetas interpoladas', 'curvas de igual lluvia entre pluviómetros', S.capa === 'isoyetas')}${op('capa', 'sectores', 'Área de cada pluviómetro', 'polígonos por cercanía, recortados por lote', S.capa === 'sectores')}${op('capa', 'lotes', 'Promedio por lote', 'ponderado por la superficie de cada área', S.capa === 'lotes')}${op('capa', 'contorno', 'Sin color', 'solo contornos y pluviómetros', S.capa === 'contorno')}</div><div class="op-g"><span class="eti">Radio general de los pluviómetros</span><div class="chips pop-chips">${[1000, 2000, 3000, 5000, 8000, 12000].map(r => `<button type="button" data-act="radiodef" data-v="${r}" class="${DB.config.radio === r ? 'on' : ''}">${fkm(r)}</button>`).join('')}</div></div><div class="op-g"><span class="eti">Mostrar</span>${op('ver', 'lotes', 'Contornos de lotes', 'la división de lotes del KML', S.ver.lotes)}${op('ver', 'nombres', 'Nombres de lotes', '', S.ver.nombres)}${op('ver', 'kml', 'Perímetro y caminos del KML', 'si el archivo los trae', S.ver.kml)}</div><div class="op-g"><span class="eti">Mapa base</span>${op('base', 'mono', 'Satelital monocromático', 'gris neutro: resalta la escala de azules', S.base !== 'color')}${op('base', 'color', 'Satelital en color', '', S.base === 'color')}</div><div class="op-g"><span class="eti">Satélite (superpuesto)</span>${op('sat', 'none', 'Sin satélite', '', S.sat === 'none')}${op('sat', 'goes', 'Nubes · infrarrojo GOES', 'mismo satélite que usa el SMN, cada 10 min', S.sat === 'goes')}${op('sat', 'imerg', 'Lluvia estimada · NASA IMERG', 'precipitación estimada por satélite', S.sat === 'imerg')}</div><div class="pie-pop"><a class="lnk" href="https://www.smn.gob.ar/satelite" target="_blank" rel="noopener">Abrir el satélite del SMN</a></div>`),
   capa: b => { S.capa = b.dataset.v; cerrarPop(); guardarUI(); refrescar(); },
   base: b => { S.base = b.dataset.v; cerrarPop(); guardarUI(); aplicarBase(); },
   radiodef: b => { DB.config.radio = +b.dataset.v; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); guardar(); refrescar(); },

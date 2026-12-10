@@ -125,7 +125,7 @@ a{color:var(--acc);text-decoration:none}
 /* ---------- mapa ---------- */
 #mapaWrap{position:relative;flex:1;min-height:440px;border-radius:var(--r);overflow:hidden;border:1px solid var(--line)}
 #map{position:absolute;inset:0;background:#0b0e12}
-.base-mono .base-sat{filter:grayscale(1) brightness(.62) contrast(1.12) sepia(.18) hue-rotate(178deg) saturate(1.6)}
+.base-mono .base-sat{filter:grayscale(1) brightness(.82) contrast(1.05)}
 
 .ov{position:absolute;z-index:500}
 .ov-tl{top:12px;left:12px;display:flex;align-items:center;gap:2px;padding:4px;max-width:calc(100% - 24px)}
@@ -258,7 +258,7 @@ body.con-ficha .leaflet-bottom.leaflet-right{right:354px}
 .e-ley span{display:inline-flex;align-items:center;gap:6px}
 .e-ley em{font-style:normal}
 .e-ley i{display:inline-block;width:10px;height:10px;border-radius:2px}
-.e-ley .lb{background:linear-gradient(#6cc6ff,#2f7fe0)}
+.e-ley .lb{background:linear-gradient(#4a96d9,#11478d)}
 .e-ley .la{height:2px;background:var(--amb);width:14px}
 .e-ley .nota{margin-left:auto}
 .fig{position:relative;height:340px}

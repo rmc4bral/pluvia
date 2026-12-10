@@ -1,4 +1,4 @@
 {
-  "version": "1.11",
-  "notas": "Mapa satelital monocromático (se puede volver a color en Capas)."
+  "version": "1.12",
+  "notas": "Escala de lluvia en gama de azules y mapa base en gris neutro."
 }

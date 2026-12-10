@@ -120,18 +120,19 @@ a{color:var(--acc);text-decoration:none}
 .campo-btn:hover{background:var(--hov)}
 .campo-btn b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
 .campo-btn small{display:block;color:var(--mut);font-size:var(--f1);white-space:nowrap;margin-top:-2px;max-width:250px;overflow:hidden;text-overflow:ellipsis}
-.ov-tr{top:12px;right:12px;display:flex;gap:6px;transition:right .32s cubic-bezier(.2,.8,.2,1)}
-.ov-tr .btn-t{background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid var(--line);color:var(--ink);height:40px}
+.ov-tr{top:12px;right:12px;display:flex;flex-direction:column;gap:6px;transition:right .32s cubic-bezier(.2,.8,.2,1)}
+.ov-tr .btn-t{position:relative;width:42px;height:42px;padding:0;justify-content:center}
+.ov-tr .btn-t svg{width:19px;height:19px}
+.ov-tr .btn-t::after{content:attr(data-tip);position:absolute;right:calc(100% + 10px);top:50%;transform:translate(6px,-50%);opacity:0;pointer-events:none;white-space:nowrap;padding:8px 12px;border-radius:var(--r);background:var(--glass-f);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid var(--line2);color:var(--ink);font-size:var(--f2);font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.4);transition:opacity .16s,transform .16s}
+.ov-tr .btn-t:hover::after,.ov-tr .btn-t:focus-visible::after{opacity:1;transform:translate(0,-50%)}
+@media (hover:none){.ov-tr .btn-t::after{display:none}}
+.ov-tr .btn-t{background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid var(--line);color:var(--ink)}
 .ov-tr .btn-t.on{background:var(--acc);color:#04121f;border-color:transparent}
 .ov-tr .btn-t.on svg{color:#04121f}
 .ov-tr .btn-t.prim{background:var(--acc);color:#04121f;border-color:transparent;font-weight:500}
 .ov-tr .btn-t.prim:hover{filter:brightness(1.08)}
 .ov-tr .btn-t.prim.act{background:var(--amb)}
-body.con-ficha .ov-tr .btn-t:not(.prim) span{display:none}
-.ov-tr .btn-t.prim i{font-style:normal}
-body.con-ficha .ov-tr .btn-t.prim i{display:none}
-body.con-ficha .ov-tr .btn-t:not(.prim){width:40px;padding:0;justify-content:center}
-@media (max-width:1240px){.ov-tr .btn-t:not(.prim) span{display:none}.ov-tr .btn-t:not(.prim){width:40px;padding:0;justify-content:center}}
+
 .ov-tc{top:64px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:5px 5px 5px 14px;white-space:nowrap;max-width:calc(100% - 24px)}
 .ov-tc p{margin:0 8px 0 0;overflow:hidden;text-overflow:ellipsis}
 .ov-tc .btn-s,.ov-tc .btn-p{height:34px}
@@ -334,9 +335,7 @@ body.con-ficha .leaflet-bottom.leaflet-right{right:354px}
   #mapaWrap{flex:none;height:68dvh;min-height:400px}
   .ov-tl{top:8px;left:8px;max-width:calc(100% - 64px);flex-wrap:wrap}
   .ov-tl .sep{display:none}
-  .ov-tr{top:auto;bottom:126px;right:8px;flex-direction:column}
-  .ov-tr .btn-t span{display:none}
-  .ov-tr .btn-t{width:40px;padding:0;justify-content:center}
+  .ov-tr{top:auto;bottom:126px;right:8px}
   .ov-bl{left:8px;bottom:8px;width:auto;right:64px}
   .ov-bc{bottom:auto;top:108px}
   .ov-tc{top:auto;bottom:70px}

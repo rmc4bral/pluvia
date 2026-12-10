@@ -1,4 +1,4 @@
-/* Pluvia v1.04 · Registro de lluvias por pluviómetro
+/* Pluvia v1.05 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
@@ -508,7 +508,8 @@ function renderOverlays() {
     btn = `<button class="campo-btn" data-act="campos"><span><b>Todos los campos</b><small>${cs.length} campos · ${lotes} lotes · ${fha(ha)} ha · ${np} pluviómetros</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
   } else if (c) btn = `<button class="campo-btn" data-act="campos"><span><b>${esc(c.nombre)}</b><small>${c.lotes.length} lotes · ${fha(haLotes(c))} ha · ${pluvs(c).length} pluviómetros</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
   $('#ovCampo').innerHTML = btn ? `${btn}<span class="sep"></span>${htmlNav()}` : `<button class="campo-btn" data-act="importar"><span><b>Sin campos</b><small>Importá un KML</small></span></button>`;
-  $('#ovHerr').innerHTML = `<button class="btn-t prim${S.tool === 'agregar' ? ' act' : ''}" data-act="nuevo" aria-label="Agregar pluviómetro"><svg><use href="#i-plus"/></svg><span>Agregar<i> pluviómetro</i></span></button><button class="btn-t" data-act="capas" aria-label="Capas"><svg><use href="#i-layers"/></svg><span>Capas</span></button><button class="btn-t" data-act="ubic" aria-label="Mi ubicación"><svg><use href="#i-loc"/></svg><span>Ubicación</span></button><button class="btn-t${S.edit ? ' on' : ''}" data-act="editar" aria-pressed="${S.edit}" aria-label="${S.edit ? 'Terminar edición' : 'Editar'}"><svg><use href="#i-${S.edit ? 'check' : 'edit'}"/></svg><span>${S.edit ? 'Listo' : 'Editar'}</span></button>`;
+  const ag = S.tool === 'agregar';
+  $('#ovHerr').innerHTML = `<button class="btn-t prim${ag ? ' act' : ''}" data-act="nuevo" data-tip="${ag ? 'Cancelar: tocá el mapa para ubicarlo' : 'Agregar pluviómetro'}" aria-label="Agregar pluviómetro"><svg><use href="#i-${ag ? 'x' : 'plus'}"/></svg></button><button class="btn-t" data-act="capas" data-tip="Capas y radio" aria-label="Capas"><svg><use href="#i-layers"/></svg></button><button class="btn-t" data-act="ubic" data-tip="Mi ubicación" aria-label="Mi ubicación"><svg><use href="#i-loc"/></svg></button><button class="btn-t${S.edit ? ' on' : ''}" data-act="editar" data-tip="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}" aria-pressed="${S.edit}" aria-label="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}"><svg><use href="#i-${S.edit ? 'check' : 'edit'}"/></svg></button>`;
   const dv = $('#demoAviso'), demo = cs.some(x => x.demo);
   dv.hidden = !demo;
   if (demo) dv.innerHTML = `<span>Campo de ejemplo con lluvias simuladas</span><button class="btn-s" data-act="importar">Importar KML</button><button class="btn-s" data-act="quitardemo">Quitar</button>`;

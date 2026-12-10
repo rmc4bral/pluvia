@@ -1,9 +1,9 @@
-/* Pluvia v1.12 · Registro de lluvias por pluviómetro
+/* Pluvia v1.13 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.12';
+const VERSION = '1.13';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -520,7 +520,7 @@ function iniciarMapa() {
   L.control.zoom({ position: 'bottomright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(map);
   map.on('click', clicMapa);
   map.on('dblclick', e => { if (S.tool === 'area') { L.DomEvent.stop(e); terminarArea(); } });
-  const claseZoom = () => { const z = map.getZoom(), el = $('#map'); el.classList.toggle('z-lejos', z < 14.5); el.classList.toggle('z-min', z < 13); };
+  const claseZoom = () => { const z = map.getZoom(), el = $('#map'); el.classList.toggle('z-lejos', z < 14.5); el.classList.toggle('z-min', z < 13); el.classList.toggle('z-sin', z < 12); };
   map.on('zoomend', claseZoom); claseZoom();
 }
 function aplicarBase() { $('#map').classList.toggle('base-mono', S.base !== 'color'); }

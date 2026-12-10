@@ -179,12 +179,13 @@ body.con-ficha .leaflet-bottom.leaflet-right{right:354px}
 .leaflet-tooltip.tt{background:var(--glass-f);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);color:var(--ink);border:1px solid var(--line);border-radius:var(--r);box-shadow:none;padding:6px 10px;font-size:var(--f1)}
 .leaflet-tooltip.tt b{font-weight:500;font-size:var(--f2)}
 .leaflet-tooltip.tt::before{display:none}
-.leaflet-tooltip.tt-lote{background:none;border:0;box-shadow:none;color:#fff;font-weight:500;font-size:var(--f1);text-shadow:0 1px 3px rgba(0,0,0,.9);padding:0}
+.leaflet-tooltip.tt-lote{background:none;border:0;box-shadow:none;color:#fff;opacity:.5!important;font-weight:400;font-size:10px;letter-spacing:.02em;text-shadow:0 1px 2px rgba(0,0,0,.7);padding:0}
 .leaflet-tooltip.tt-lote::before{display:none}
 .leaflet-tooltip.tt-iso{background:none;border:0;box-shadow:none;padding:0;color:#e6f1fb;font-size:11px;font-weight:500;text-shadow:0 1px 3px rgba(4,20,45,.95),0 0 2px rgba(4,20,45,.9)}
 .leaflet-tooltip.tt-iso::before{display:none}
 .z-min .tt-iso{display:none}
-.z-lejos .tt-lote,.z-lejos .pm em{display:none}
+.z-lejos .pm em{display:none}
+.z-sin .tt-lote{display:none}
 .z-lejos .pm>div{height:20px;padding:0 7px 0 4px;border-radius:10px;font-size:11px;gap:3px}
 .z-lejos .pm svg{width:12px;height:12px}
 .z-min .pm>div{width:12px;height:12px;padding:0;border-radius:50%;background:var(--acc);border:2px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5)}

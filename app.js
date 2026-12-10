@@ -1,8 +1,9 @@
-/* Pluvia v1.05 · Registro de lluvias por pluviómetro
+/* Pluvia v1.06 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
+const VERSION = '1.06';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1136,7 +1137,10 @@ const A = {
   quitardemo: async () => { if (!await confirmar('Quitar el ejemplo', 'Se borra el campo de ejemplo y sus lluvias simuladas.', 'Quitar')) return; quitarDemo(); S.campoId = DB.campos[0]?.id || null; S.sel = null; guardar(); refrescar(); },
   climaloc: b => abrirPop(b, `<div class="op-g"><span class="eti">Clima para</span>${op('climasrc', 'gps', 'Mi ubicación', 'GPS del dispositivo', S.climaFuente === 'gps')}${DB.campos.map(c => op('climasrc', c.id, esc(c.nombre), 'centro del campo', S.climaFuente === c.id)).join('')}</div><div class="pie-pop"><button class="lnk" data-act="climaref">Actualizar ahora</button></div>`),
   climasrc: b => { S.climaFuente = b.dataset.v; cerrarPop(); guardarUI(); CL.lugar = ''; clima(); },
-  climaref: () => { cerrarPop(); clima(); }
+  climaref: () => { cerrarPop(); clima(); },
+  version: b => abrirPop(b, `<div class="op-g"><span class="eti">Pluvia v${VERSION}${verRemota ? ` · disponible v${esc(verRemota)}` : ''}</span>${verRemota ? op('actualizar', '', `Actualizar a v${esc(verRemota)}`, esc(notasRemotas) || 'carga la versión nueva') : ''}${op('vercheck', '', 'Buscar actualizaciones', 'comprueba si hay una versión nueva')}${op('actualizar', '', 'Recargar la página', 'tus registros se conservan')}</div>`),
+  vercheck: () => { cerrarPop(); buscarVersion(true); },
+  actualizar: () => { cerrarPop(); actualizarApp(); }
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
@@ -1170,6 +1174,33 @@ document.addEventListener('change', e => {
   s.addEventListener('click', clicGraf);
 })();
 
+/* ================= aviso de versión nueva ================= */
+let verRemota = null, notasRemotas = '';
+const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
+async function buscarVersion(manual) {
+  if (!location.protocol.startsWith('http')) { if (manual) toast('Abrí la app desde su dirección web para buscar actualizaciones', 'err'); return; }
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('version');
+    const j = await r.json(), v = String(j.version || '');
+    if (v && cmpVer(v, VERSION) > 0) {
+      const nueva = verRemota !== v;
+      verRemota = v; notasRemotas = String(j.notas || '');
+      const b = $('#nuevaVer'); b.hidden = false; b.querySelector('b').textContent = 'v' + v;
+      b.title = notasRemotas ? `Novedades: ${notasRemotas}` : 'Hay una nueva versión disponible';
+      if (nueva || manual) toast(`Hay una nueva versión disponible (v${v}). Tocá «Actualizar» arriba.`);
+    } else if (manual) toast(`Tenés la última versión (v${VERSION})`, 'ok');
+  } catch (e) { if (manual) toast('No se pudo comprobar si hay una versión nueva', 'err'); }
+}
+function actualizarApp() {
+  toast('Actualizando…');
+  if (servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; subir(0); }
+  ls.set(LS_DATOS, JSON.stringify(DB));
+  setTimeout(() => location.replace(location.pathname + '?v=' + encodeURIComponent((verRemota || VERSION) + '-' + Date.now().toString(36)) + location.hash), 400);
+}
+setInterval(() => buscarVersion(false), 5 * 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) buscarVersion(false); });
+
 /* ================= ciclo de render ================= */
 function refrescar() {
   if (!esTodos() && !DB.campos.some(c => c.id === S.campoId) && DB.campos.length) S.campoId = DB.campos[0].id;
@@ -1181,6 +1212,7 @@ async function iniciar() {
     document.body.insertAdjacentHTML('afterbegin', '<p style="padding:16px;color:#ff6b6b">No se pudieron cargar las librerías del mapa. Revisá la conexión a internet y recargá.</p>');
     return;
   }
+  if (/[?&]v=/.test(location.search)) seguro(() => history.replaceState(null, '', location.pathname + location.hash));
   iniciarMapa();
   await cargar();
   const ui = seguro(() => JSON.parse(ls.get(LS_UI) || '{}')) || {};
@@ -1190,9 +1222,11 @@ async function iniciar() {
   if (ui.uiv >= 3 && ['radio', 'sectores', 'lotes', 'contorno'].includes(ui.capa)) S.capa = ui.capa;
   if (['none', 'goes', 'imerg'].includes(ui.sat)) S.sat = ui.sat;
   if (ui.clima && (ui.clima === 'gps' || DB.campos.some(c => c.id === ui.clima))) S.climaFuente = ui.clima;
+  $('#verBtn span').textContent = 'v' + VERSION; $('#pieVer').textContent = 'Pluvia v' + VERSION;
   refrescar(); ajustar(); capaSatelite(); clima();
+  setTimeout(() => buscarVersion(false), 2500);
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
-  window.__pluvia = { DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
+  window.__pluvia = { VERSION, buscarVersion, DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
 }
 iniciar();
 })();

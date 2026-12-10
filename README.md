@@ -1,4 +1,4 @@
-# Pluvia v1.05 · Registro de lluvias
+# Pluvia v1.06 · Registro de lluvias
 
 ## Archivos
 - `index.html`, `style.css`, `app.js`: la aplicación.
@@ -23,3 +23,6 @@ Si se abre sin servidor (doble clic en el archivo), funciona igual y guarda en e
 - **Capas**: color por área de pluviómetro o por lote, e imágenes satelitales superpuestas (nubes GOES e IMERG de NASA GIBS), más un enlace al satélite del SMN.
 - El clima se actualiza cada 20 minutos (Open-Meteo) con la ubicación del GPS o el centro del campo que elijas.
 - **Exportar**: CSV de registros (Excel) y copia de seguridad JSON, que se puede restaurar.
+
+## Versiones
+La versión visible sale de `VERSION` en `app.js`. Al publicar una versión nueva se actualizan juntos `VERSION`, los `?v=` de `index.html` y `version.json`; la app consulta `version.json` cada 5 minutos y al volver a la pestaña, y avisa con el botón **Actualizar**.

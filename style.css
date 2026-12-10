@@ -75,7 +75,14 @@ a{color:var(--acc);text-decoration:none}
 .sync{display:inline-flex;align-items:center;gap:8px;color:var(--mut);font-size:var(--f1);margin-right:8px;white-space:nowrap}
 .sync i{width:7px;height:7px;border-radius:50%;background:var(--dim)}
 .sync.ok i{background:var(--ok)}.sync.loc i{background:var(--amb)}.sync.err i{background:var(--err)}.sync.sav i{background:var(--acc);animation:pul 1s infinite}
-.ver{color:var(--dim);font-size:var(--f1);margin-left:6px}
+.ver{display:inline-flex;align-items:center;height:32px;padding:0 8px;margin-left:4px;border-radius:var(--r);color:var(--dim);font-size:var(--f1)}
+.ver:hover{background:var(--hov);color:var(--ink)}
+.nueva{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;margin-left:6px;border-radius:var(--r);background:var(--acc);color:#04121f;font-size:var(--f2);font-weight:500;white-space:nowrap;animation:brillo 2.4s ease-in-out infinite}
+.nueva svg{width:16px;height:16px}
+.nueva b{font-weight:600}
+.nueva i{font-style:normal}
+.nueva:hover{filter:brightness(1.08)}
+@keyframes brillo{50%{box-shadow:0 0 0 5px rgba(76,180,255,.22)}}
 
 /* ---------- franja de clima ---------- */
 .clima{flex:none;display:flex;align-items:stretch;min-height:116px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none}
@@ -328,7 +335,7 @@ body.con-ficha .leaflet-bottom.leaflet-right{right:354px}
 @media (max-width:760px){
   .vista{height:auto;padding:0 8px 8px;gap:8px}
   .top{height:52px}
-  .marca small,.btn-t span,.ver{display:none}
+  .marca small,.btn-t span,.ver,.nueva i{display:none}
   .sync span{display:none}
   .clima{min-height:108px}
   .clima>div{padding:12px 14px}

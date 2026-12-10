@@ -1,9 +1,9 @@
-/* Pluvia v1.13 · Registro de lluvias por pluviómetro
+/* Pluvia v1.14 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.13';
+const VERSION = '1.14';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -528,6 +528,34 @@ function ajustar() {
   const pts = camposVis().flatMap(c => c.lotes.flatMap(l => l.ring).concat(c.perimetro || []).map(([x, y]) => [y, x]).concat(pluvs(c).map(p => [p.lat, p.lng])));
   if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: movil() ? [30, 30] : [70, 70], maxZoom: 16 });
 }
+/* número del lote: el primer número de su nombre («Lote 12», «12 - Soja» → 12); sin número no se rotula */
+const numeroLote = n => { const m = String(n || '').match(/\d+/); return m ? String(+m[0]) : ''; };
+/* centro visual: el punto interior más alejado de los bordes (búsqueda en grilla con refinamiento) */
+const memoCentro = new Map();
+function centroVisual(l) {
+  const k = l.id + ':' + l.ring.length + ':' + l.ring[0];
+  if (memoCentro.has(k)) return memoCentro.get(k);
+  const r = l.ring, lat0 = r[0][1], mx = 111320 * Math.cos(lat0 * Math.PI / 180), my = 111320;
+  const P = r.map(([x, y]) => [x * mx, y * my]);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  P.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+  const dentro = (x, y) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+  const dist = (x, y) => { let d = Infinity; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [ax, ay] = P[j], [bx, by] = P[i], vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy; let t = L2 ? ((x - ax) * vx + (y - ay) * vy) / L2 : 0; t = Math.max(0, Math.min(1, t)); d = Math.min(d, Math.hypot(x - ax - t * vx, y - ay - t * vy)); } return d; };
+  let best = null, bd = -1, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, wx = x1 - x0, wy = y1 - y0;
+  for (let paso = 0; paso < 4; paso++) {
+    const N = 14;
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
+      const x = cx - wx / 2 + wx * i / N, y = cy - wy / 2 + wy * j / N;
+      if (!dentro(x, y)) continue;
+      const d = dist(x, y); if (d > bd) { bd = d; best = [x, y]; }
+    }
+    if (!best) break;
+    [cx, cy] = best; wx /= 3; wy /= 3;
+  }
+  const res = best ? [best[1] / my, best[0] / mx] : null;
+  memoCentro.set(k, res);
+  return res;
+}
 function puntoInterior(f) {
   const c = turf.centroid(f);
   return turf.booleanPointInPolygon(c, f) ? c : turf.pointOnFeature(f);
@@ -584,9 +612,10 @@ function renderMapa() {
       if (interact) pol.bindTooltip(`<b>Lote ${esc(l.nombre || '')}</b><br>${fha(q ? q.ha : 0)} ha · ${fmm(lm[l.id])} mm promedio${varios ? `<br>${esc(c.nombre)}` : ''}`, { sticky: true, className: 'tt', direction: 'top', offset: [0, -8] })
         .on('click', e => { L.DomEvent.stopPropagation(e); clicMapa(e); });
       pol.addTo(gLotes);
-      if (S.ver.nombres && l.nombre) {
-        const f = seguro(() => turf.polygon([l.ring])), pt = f && seguro(() => puntoInterior(f));
-        if (pt) gLotes.addLayer(L.tooltip({ permanent: true, direction: 'center', className: 'tt-lote', interactive: false }).setLatLng([pt.geometry.coordinates[1], pt.geometry.coordinates[0]]).setContent(esc(l.nombre)));
+      const num = numeroLote(l.nombre);
+      if (S.ver.nombres && num) {
+        const ct = centroVisual(l);
+        if (ct) gLotes.addLayer(L.tooltip({ permanent: true, direction: 'center', className: 'tt-lote', interactive: false }).setLatLng(ct).setContent(num));
       }
     });
   });

@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.13 · guardado de campos, pluviómetros y registros de lluvia.
+ * Pluvia v1.14 · guardado de campos, pluviómetros y registros de lluvia.
  * Guarda todo en datos/pluvia.json (carpeta bloqueada al acceso web) con un respaldo diario.
  *
  * CLAVE: dejala vacía para uso abierto, o escribí una clave y la app la pedirá una vez por dispositivo.

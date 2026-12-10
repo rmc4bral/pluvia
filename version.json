@@ -1,4 +1,4 @@
 {
-  "version": "1.13",
-  "notas": "Números de lote chicos y suaves, visibles también a media distancia."
+  "version": "1.14",
+  "notas": "Solo el número del lote, en el centro visual de cada lote."
 }

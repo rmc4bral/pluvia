@@ -174,6 +174,9 @@ body.con-ficha .leaflet-bottom.leaflet-right{right:354px}
 .leaflet-tooltip.tt::before{display:none}
 .leaflet-tooltip.tt-lote{background:none;border:0;box-shadow:none;color:#fff;font-weight:500;font-size:var(--f1);text-shadow:0 1px 3px rgba(0,0,0,.9);padding:0}
 .leaflet-tooltip.tt-lote::before{display:none}
+.leaflet-tooltip.tt-iso{background:none;border:0;box-shadow:none;padding:0;color:#e6f1fb;font-size:11px;font-weight:500;text-shadow:0 1px 3px rgba(4,20,45,.95),0 0 2px rgba(4,20,45,.9)}
+.leaflet-tooltip.tt-iso::before{display:none}
+.z-min .tt-iso{display:none}
 .z-lejos .tt-lote,.z-lejos .pm em{display:none}
 .z-lejos .pm>div{height:20px;padding:0 7px 0 4px;border-radius:10px;font-size:11px;gap:3px}
 .z-lejos .pm svg{width:12px;height:12px}

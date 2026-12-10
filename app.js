@@ -1,9 +1,9 @@
-/* Pluvia v1.14 · Registro de lluvias por pluviómetro
+/* Pluvia v1.15 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.14';
+const VERSION = '1.15';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -541,17 +541,23 @@ function centroVisual(l) {
   P.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
   const dentro = (x, y) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
   const dist = (x, y) => { let d = Infinity; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [ax, ay] = P[j], [bx, by] = P[i], vx = bx - ax, vy = by - ay, L2 = vx * vx + vy * vy; let t = L2 ? ((x - ax) * vx + (y - ay) * vy) / L2 : 0; t = Math.max(0, Math.min(1, t)); d = Math.min(d, Math.hypot(x - ax - t * vx, y - ay - t * vy)); } return d; };
-  let best = null, bd = -1, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, wx = x1 - x0, wy = y1 - y0;
+  // centroide de área (fórmula del polígono)
+  let A = 0, gx = 0, gy = 0;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const f = P[j][0] * P[i][1] - P[i][0] * P[j][1]; A += f; gx += (P[j][0] + P[i][0]) * f; gy += (P[j][1] + P[i][1]) * f; }
+  const G = A ? [gx / (3 * A), gy / (3 * A)] : [(x0 + x1) / 2, (y0 + y1) / 2];
+  let best = null, bs = -Infinity, bd = 0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, wx = x1 - x0, wy = y1 - y0;
   for (let paso = 0; paso < 4; paso++) {
-    const N = 14;
+    const N = 16;
     for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
       const x = cx - wx / 2 + wx * i / N, y = cy - wy / 2 + wy * j / N;
       if (!dentro(x, y)) continue;
-      const d = dist(x, y); if (d > bd) { bd = d; best = [x, y]; }
+      const d = dist(x, y), sc = Math.min(d, 220) - .35 * Math.hypot(x - G[0], y - G[1]);
+      if (sc > bs) { bs = sc; bd = d; best = [x, y]; }
     }
     if (!best) break;
     [cx, cy] = best; wx /= 3; wy /= 3;
   }
+  if (dentro(G[0], G[1]) && (dist(G[0], G[1]) >= Math.min(160, bd * .7))) best = G;
   const res = best ? [best[1] / my, best[0] / mx] : null;
   memoCentro.set(k, res);
   return res;
@@ -615,7 +621,7 @@ function renderMapa() {
       const num = numeroLote(l.nombre);
       if (S.ver.nombres && num) {
         const ct = centroVisual(l);
-        if (ct) gLotes.addLayer(L.tooltip({ permanent: true, direction: 'center', className: 'tt-lote', interactive: false }).setLatLng(ct).setContent(num));
+        if (ct) L.marker(ct, { pane: 'lotes', interactive: false, keyboard: false, icon: L.divIcon({ className: 'lote-num', html: `<span>${num}</span>`, iconSize: [0, 0] }) }).addTo(gLotes);
       }
     });
   });
@@ -644,7 +650,7 @@ function renderOverlays() {
   } else if (c) btn = `<button class="campo-btn" data-act="campos"><span><b>${esc(c.nombre)}</b><small>${c.lotes.length} lotes · ${fha(haLotes(c))} ha · ${pluvs(c).length} pluviómetros</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
   $('#ovCampo').innerHTML = btn ? `${btn}<span class="sep"></span>${htmlNav()}` : `<button class="campo-btn" data-act="importar"><span><b>Sin campos</b><small>Importá un KML</small></span></button>`;
   const ag = S.tool === 'agregar';
-  $('#ovHerr').innerHTML = `<button class="btn-t prim${ag ? ' act' : ''}" data-act="nuevo" data-tip="${ag ? 'Cancelar: tocá el mapa para ubicarlo' : 'Agregar pluviómetro'}" aria-label="Agregar pluviómetro"><svg><use href="#i-${ag ? 'x' : 'plus'}"/></svg></button><button class="btn-t" data-act="capas" data-tip="Capas y radio" aria-label="Capas"><svg><use href="#i-layers"/></svg></button><button class="btn-t" data-act="ubic" data-tip="Mi ubicación" aria-label="Mi ubicación"><svg><use href="#i-loc"/></svg></button><button class="btn-t${S.edit ? ' on' : ''}" data-act="editar" data-tip="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}" aria-pressed="${S.edit}" aria-label="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}"><svg><use href="#i-${S.edit ? 'check' : 'edit'}"/></svg></button>`;
+  $('#ovHerr').innerHTML = `<button class="btn-t prim${ag ? ' act' : ''}" data-act="nuevo" data-tip="${ag ? 'Cancelar: tocá el mapa para ubicarlo' : 'Agregar pluviómetro'}" aria-label="Agregar pluviómetro"><svg><use href="#i-${ag ? 'x' : 'plus'}"/></svg></button><button class="btn-t" data-act="capas" data-tip="Capas y radio" aria-label="Capas"><svg><use href="#i-layers"/></svg></button><button class="btn-t" data-act="ubic" data-tip="Mi ubicación" aria-label="Mi ubicación"><svg><use href="#i-loc"/></svg></button><button class="btn-t" data-act="v3d" data-tip="Relieve 3D" aria-label="Relieve 3D"><svg><use href="#i-cubo"/></svg></button><button class="btn-t${S.edit ? ' on' : ''}" data-act="editar" data-tip="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}" aria-pressed="${S.edit}" aria-label="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}"><svg><use href="#i-${S.edit ? 'check' : 'edit'}"/></svg></button>`;
   const dv = $('#demoAviso'), demo = cs.some(x => x.demo);
   dv.hidden = !demo;
   if (demo) dv.innerHTML = `<span>Campo de ejemplo con lluvias simuladas</span><button class="btn-s" data-act="importar">Importar KML</button><button class="btn-s" data-act="quitardemo">Quitar</button>`;
@@ -1115,7 +1121,7 @@ document.addEventListener('pointerdown', e => {
 }, true);
 window.addEventListener('resize', () => { posPop(); });
 document.addEventListener('scroll', posPop, true);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#pop').hidden) cerrarPop(); else if (S.tool) salirHerr(); else if (S.sel) cerrarFicha(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (V3.abierta && $('#pop').hidden) { cerrarV3(); return; } if (!$('#pop').hidden) cerrarPop(); else if (S.tool) salirHerr(); else if (S.sel) cerrarFicha(); } });
 
 function abrirCal(anchor, o) {
   CAL = { ...o, vista: parse(o.valor || o.desde || hoy()), ini: null, anchor };
@@ -1273,6 +1279,12 @@ const A = {
   climaloc: b => abrirPop(b, `<div class="op-g"><span class="eti">Clima para</span>${op('climasrc', 'gps', 'Mi ubicación', 'GPS del dispositivo', S.climaFuente === 'gps')}${DB.campos.map(c => op('climasrc', c.id, esc(c.nombre), 'centro del campo', S.climaFuente === c.id)).join('')}</div><div class="pie-pop"><button class="lnk" data-act="climaref">Actualizar ahora</button></div>`),
   climasrc: b => { S.climaFuente = b.dataset.v; cerrarPop(); guardarUI(); CL.lugar = ''; clima(); },
   climaref: () => { cerrarPop(); clima(); },
+  v3d: () => abrirV3(),
+  v3cerrar: () => cerrarV3(),
+  v3inicio: () => { if (window.Vista3D) window.Vista3D.vistaInicial(); },
+  v3exag: b => { V3.exag = +b.dataset.v; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); if (window.Vista3D && window.Vista3D.abierta()) infoV3(window.Vista3D.exageracion(V3.exag)); },
+  v3base: b => { S.base = b.dataset.v; guardarUI(); aplicarBase(); b.parentElement.querySelectorAll('[data-act=v3base]').forEach(x => x.classList.toggle('on', x === b)); if (window.Vista3D) window.Vista3D.textura(S.base === 'color' ? 'color' : 'mono', V3.lluvia); },
+  v3lluvia: b => { V3.lluvia = !V3.lluvia; b.classList.toggle('on', V3.lluvia); if (window.Vista3D) window.Vista3D.textura(S.base === 'color' ? 'color' : 'mono', V3.lluvia); },
   version: b => abrirPop(b, `<div class="op-g"><span class="eti">Pluvia v${VERSION}${verRemota ? ` · disponible v${esc(verRemota)}` : ''}</span>${verRemota ? op('actualizar', '', `Actualizar a v${esc(verRemota)}`, esc(notasRemotas) || 'carga la versión nueva') : ''}${op('vercheck', '', 'Buscar actualizaciones', 'comprueba si hay una versión nueva')}${op('actualizar', '', 'Recargar la página', 'tus registros se conservan')}</div>`),
   vercheck: () => { cerrarPop(); buscarVersion(true); },
   actualizar: () => { cerrarPop(); actualizarApp(); }
@@ -1309,6 +1321,67 @@ document.addEventListener('change', e => {
   s.addEventListener('click', clicGraf);
 })();
 
+/* ================= vista 3D ================= */
+const V3 = { abierta: false, exag: 25, lluvia: true };
+const cargados = {};
+const script = src => cargados[src] || (cargados[src] = new Promise((res, rej) => { const e = document.createElement('script'); e.src = src; e.onload = res; e.onerror = () => { delete cargados[src]; rej(new Error('No se pudo cargar ' + src)); }; document.head.appendChild(e); }));
+async function motor3D() {
+  await script('https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js');
+  await script('https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js');
+  await script('vista3d.js?v=' + VERSION);
+}
+function datos3D() {
+  const cs = camposVis(), [a, b] = rangoS();
+  const pts = cs.flatMap(c => c.lotes.flatMap(l => l.ring).concat(c.perimetro ? c.perimetro.flat() : []).concat(pluvs(c).map(p => [p.lng, p.lat])));
+  let bb = pts.length ? turf.bbox(turf.multiPoint(pts)) : [-61, -35.6, -60.9, -35.5];
+  const mx = (bb[2] - bb[0]) * .08 + .004, my = (bb[3] - bb[1]) * .08 + .004;
+  bb = [bb[0] - mx, bb[1] - my, bb[2] + mx, bb[3] + my];
+  return {
+    bbox: bb,
+    lotes: cs.flatMap(c => c.lotes.map(l => ({ ring: l.ring, num: S.ver.nombres ? numeroLote(l.nombre) : '', centro: centroVisual(l) }))),
+    pluvios: cs.flatMap(c => pluvs(c).map(p => { const mm = sumP(p.id, a, b); return { lat: p.lat, lng: p.lng, nombre: p.nombre, radio: radioDe(p), mm, mmTxt: fmm(mm) }; })),
+    rgb: v => rgbT(tMM(v)).map(Math.round), t: v => tMM(v)
+  };
+}
+function htmlV3() {
+  const nom = esTodos() ? 'Todos los campos' : (campo() ? campo().nombre : '');
+  const ch = (act, v, txt, on) => `<button type="button" data-act="${act}" data-v="${v}" class="${on ? 'on' : ''}">${txt}</button>`;
+  return `<div class="v3d-lienzo" id="v3dLienzo"></div>
+  <div class="v3d-panel glass">
+    <div class="v3d-tit"><b>Relieve 3D</b><span>${esc(nom)} · ${esc(etiquetaPeriodo())}</span></div>
+    <div class="fld"><span class="eti">Exageración del relieve</span><div class="chips">${[10, 25, 50, 100].map(x => ch('v3exag', x, '×' + x, V3.exag === x)).join('')}</div></div>
+    <div class="fld"><span class="eti">Superficie</span><div class="chips">${ch('v3base', 'mono', 'Monocromo', S.base !== 'color')}${ch('v3base', 'color', 'Color', S.base === 'color')}${ch('v3lluvia', '', 'Lluvia', V3.lluvia)}</div></div>
+  </div>
+  <div class="v3d-acc"><button class="btn-t tip-b" data-act="v3inicio" data-tip="Vista inicial" aria-label="Vista inicial"><svg><use href="#i-ref"/></svg></button><button class="btn-t tip-b" data-act="v3cerrar" data-tip="Volver al mapa" aria-label="Volver al mapa"><svg><use href="#i-x"/></svg></button></div>
+  <div class="v3d-info glass" id="v3dInfo"><span class="v3d-gira">Arrastrá para girar · rueda o pellizco para acercar</span></div>
+  <div class="v3d-estado" id="v3dEstado"><svg><use href="#i-cubo"/></svg><span>Preparando la vista 3D…</span></div>`;
+}
+function infoV3(i) {
+  const el = $('#v3dInfo'); if (!el || !i) return;
+  const des = i.sinRelieve ? 'Sin datos de relieve para esta zona' : `Desnivel ${nf1.format(Math.round(i.desnivel * 10) / 10)} m · de ${nf0.format(i.hmin)} a ${nf0.format(i.hmax)} m`;
+  el.innerHTML = `<b>${des}</b><span>Relieve SRTM ~30 m · exageración ×${i.exag}${i.sinFoto ? ' · sin foto satelital' : ''}</span><span class="v3d-gira">Arrastrá para girar · rueda o pellizco para acercar</span>`;
+}
+async function abrirV3() {
+  if (!camposVis().length) { toast('Primero importá el KML del campo', 'err'); return; }
+  cerrarPop(); salirHerr(); if (S.sel) { S.sel = null; renderFicha(); }
+  const box = $('#v3d'); box.innerHTML = htmlV3(); box.hidden = false; V3.abierta = true;
+  document.body.classList.add('en-3d');
+  const est = t => { const e = $('#v3dEstado'); if (!e) return; e.hidden = !t; if (t) e.lastElementChild.textContent = t; };
+  try {
+    est('Cargando el motor 3D…');
+    await motor3D();
+    if (!V3.abierta) return;
+    const i = await window.Vista3D.abrir($('#v3dLienzo'), datos3D(), { exag: V3.exag, base: S.base === 'color' ? 'color' : 'mono', lluvia: V3.lluvia, aviso: est });
+    if (i) infoV3(i);
+  } catch (e) {
+    est('No se pudo armar la vista 3D. Revisá la conexión e intentá de nuevo.');
+  }
+}
+function cerrarV3() {
+  V3.abierta = false; if (window.Vista3D) window.Vista3D.cerrar();
+  const box = $('#v3d'); box.hidden = true; box.innerHTML = ''; document.body.classList.remove('en-3d');
+}
+
 /* ================= aviso de versión nueva ================= */
 let verRemota = null, notasRemotas = '';
 const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1341,6 +1414,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) busc
 function refrescar() {
   if (!esTodos() && !DB.campos.some(c => c.id === S.campoId) && DB.campos.length) S.campoId = DB.campos[0].id;
   renderMapa(); renderOverlays(); renderLeyenda(); renderFicha(); renderEstad();
+  if (V3.abierta && window.Vista3D && window.Vista3D.abierta()) { window.Vista3D.actualizar(datos3D()); const t = $('.v3d-tit span'); if (t) t.textContent = `${esTodos() ? 'Todos los campos' : (campo() ? campo().nombre : '')} · ${etiquetaPeriodo()}`; }
 }
 
 async function iniciar() {
@@ -1363,7 +1437,7 @@ async function iniciar() {
   refrescar(); ajustar(); capaSatelite(); clima();
   setTimeout(() => buscarVersion(false), 2500);
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
-  window.__pluvia = { VERSION, buscarVersion, DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
+  window.__pluvia = { V3, VERSION, buscarVersion, DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
 }
 iniciar();
 })();

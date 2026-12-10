@@ -1,4 +1,4 @@
-# Pluvia v1.14 · Registro de lluvias
+# Pluvia v1.15 · Registro de lluvias
 
 ## Archivos
 - `index.html`, `style.css`, `app.js`: la aplicación.
@@ -26,3 +26,6 @@ Si se abre sin servidor (doble clic en el archivo), funciona igual y guarda en e
 
 ## Versiones
 La versión visible sale de `VERSION` en `app.js`. Al publicar una versión nueva se actualizan juntos `VERSION`, los `?v=` de `index.html` y `version.json`; la app consulta `version.json` cada 5 minutos y al volver a la pestaña, y avisa con el botón **Actualizar**.
+
+## Relieve 3D
+Botón del cubo en la barra del mapa. El relieve sale de AWS Terrain Tiles (formato terrarium, ~30 m en Argentina) y la superficie de Esri World Imagery; el motor 3D (Three.js) y `vista3d.js` se cargan solo al abrir la vista. La exageración vertical se elige entre ×10 y ×100.

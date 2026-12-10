@@ -1,9 +1,9 @@
-/* Pluvia v1.10 · Registro de lluvias por pluviómetro
+/* Pluvia v1.11 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.10';
+const VERSION = '1.11';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -42,7 +42,7 @@ let DB = vacio();
 const S = {
   campoId: null, sel: null, edit: false, tool: null, dibujo: [],
   periodo: { tipo: 'mes', ancla: hoy(), desde: null, hasta: null },
-  serie: 'campo', capa: 'radio', sat: 'none', ver: { lotes: true, nombres: true, kml: true }, climaFuente: 'gps', geo: null,
+  serie: 'campo', capa: 'radio', base: 'mono', sat: 'none', ver: { lotes: true, nombres: true, kml: true }, climaFuente: 'gps', geo: null,
   fFecha: hoy(), fMM: '', fObs: ''
 };
 let geoVer = 0, regVer = 0;
@@ -152,7 +152,7 @@ setInterval(() => { if (servidor && $('#sync').classList.contains('err')) subir(
 window.addEventListener('online', () => { if (servidor) subir(0); });
 window.addEventListener('pagehide', () => { if (servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; subir(0); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; subir(0); } });
-const guardarUI = () => ls.set(LS_UI, JSON.stringify({ uiv: 5, campoId: S.campoId, tipo: S.periodo.tipo, capa: S.capa, sat: S.sat, clima: S.climaFuente, ver: S.ver }));
+const guardarUI = () => ls.set(LS_UI, JSON.stringify({ uiv: 5, base: S.base, campoId: S.campoId, tipo: S.periodo.tipo, capa: S.capa, sat: S.sat, clima: S.climaFuente, ver: S.ver }));
 
 /* ================= campo de ejemplo ================= */
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -511,7 +511,8 @@ function dibujarIsoyetas(cs, mmP) {
 let map, gLotes, gSect, gPluv, gDibujo, gYo, capaSat = null, satErr = 0;
 function iniciarMapa() {
   map = L.map('map', { zoomControl: false, zoomSnap: .25, worldCopyJump: true }).setView([-35.6, -61], 12);
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, maxNativeZoom: 18, attribution: 'Imágenes © Esri, Maxar' }).addTo(map);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, maxNativeZoom: 18, attribution: 'Imágenes © Esri, Maxar', className: 'base-sat' }).addTo(map);
+  aplicarBase();
   map.attributionControl.setPrefix(false);
   [['sat', 405, 'none'], ['sect', 410], ['lotes', 420]].forEach(([n, z, pe]) => { const p = map.createPane(n); p.style.zIndex = z; if (pe) p.style.pointerEvents = pe; });
   gSect = L.layerGroup().addTo(map); gIso = L.layerGroup().addTo(map); gLotes = L.layerGroup().addTo(map); gPluv = L.layerGroup().addTo(map);
@@ -522,6 +523,7 @@ function iniciarMapa() {
   const claseZoom = () => { const z = map.getZoom(), el = $('#map'); el.classList.toggle('z-lejos', z < 14.5); el.classList.toggle('z-min', z < 13); };
   map.on('zoomend', claseZoom); claseZoom();
 }
+function aplicarBase() { $('#map').classList.toggle('base-mono', S.base !== 'color'); }
 function ajustar() {
   const pts = camposVis().flatMap(c => c.lotes.flatMap(l => l.ring).concat(c.perimetro || []).map(([x, y]) => [y, x]).concat(pluvs(c).map(p => [p.lat, p.lng])));
   if (pts.length) map.fitBounds(L.latLngBounds(pts), { padding: movil() ? [30, 30] : [70, 70], maxZoom: 16 });
@@ -1183,8 +1185,9 @@ const A = {
     abrirPop(b, `<div class="op-g"><span class="eti">Serie del gráfico</span>${op('serieop', 'campo', esTodos() ? 'Promedio ponderado de todos' : 'Promedio ponderado del campo', 'cada pluviómetro pesa según su área', S.serie === 'campo')}${lista}</div>`);
   },
   serieop: b => { S.serie = b.dataset.v; cerrarPop(); renderEstad(); },
-  capas: b => abrirPop(b, `<div class="op-g"><span class="eti">Colorear según la lluvia del período</span>${op('capa', 'radio', 'Mapa de lluvia por radio', 'cada pluviómetro cubre su radio, con transición suave', S.capa === 'radio')}${op('capa', 'isoyetas', 'Isoyetas interpoladas', 'curvas de igual lluvia entre pluviómetros', S.capa === 'isoyetas')}${op('capa', 'sectores', 'Área de cada pluviómetro', 'polígonos por cercanía, recortados por lote', S.capa === 'sectores')}${op('capa', 'lotes', 'Promedio por lote', 'ponderado por la superficie de cada área', S.capa === 'lotes')}${op('capa', 'contorno', 'Sin color', 'solo contornos y pluviómetros', S.capa === 'contorno')}</div><div class="op-g"><span class="eti">Radio general de los pluviómetros</span><div class="chips pop-chips">${[1000, 2000, 3000, 5000, 8000, 12000].map(r => `<button type="button" data-act="radiodef" data-v="${r}" class="${DB.config.radio === r ? 'on' : ''}">${fkm(r)}</button>`).join('')}</div></div><div class="op-g"><span class="eti">Mostrar</span>${op('ver', 'lotes', 'Contornos de lotes', 'la división de lotes del KML', S.ver.lotes)}${op('ver', 'nombres', 'Nombres de lotes', '', S.ver.nombres)}${op('ver', 'kml', 'Perímetro y caminos del KML', 'si el archivo los trae', S.ver.kml)}</div><div class="op-g"><span class="eti">Satélite (superpuesto)</span>${op('sat', 'none', 'Sin satélite', '', S.sat === 'none')}${op('sat', 'goes', 'Nubes · infrarrojo GOES', 'mismo satélite que usa el SMN, cada 10 min', S.sat === 'goes')}${op('sat', 'imerg', 'Lluvia estimada · NASA IMERG', 'precipitación estimada por satélite', S.sat === 'imerg')}</div><div class="pie-pop"><a class="lnk" href="https://www.smn.gob.ar/satelite" target="_blank" rel="noopener">Abrir el satélite del SMN</a></div>`),
+  capas: b => abrirPop(b, `<div class="op-g"><span class="eti">Colorear según la lluvia del período</span>${op('capa', 'radio', 'Mapa de lluvia por radio', 'cada pluviómetro cubre su radio, con transición suave', S.capa === 'radio')}${op('capa', 'isoyetas', 'Isoyetas interpoladas', 'curvas de igual lluvia entre pluviómetros', S.capa === 'isoyetas')}${op('capa', 'sectores', 'Área de cada pluviómetro', 'polígonos por cercanía, recortados por lote', S.capa === 'sectores')}${op('capa', 'lotes', 'Promedio por lote', 'ponderado por la superficie de cada área', S.capa === 'lotes')}${op('capa', 'contorno', 'Sin color', 'solo contornos y pluviómetros', S.capa === 'contorno')}</div><div class="op-g"><span class="eti">Radio general de los pluviómetros</span><div class="chips pop-chips">${[1000, 2000, 3000, 5000, 8000, 12000].map(r => `<button type="button" data-act="radiodef" data-v="${r}" class="${DB.config.radio === r ? 'on' : ''}">${fkm(r)}</button>`).join('')}</div></div><div class="op-g"><span class="eti">Mostrar</span>${op('ver', 'lotes', 'Contornos de lotes', 'la división de lotes del KML', S.ver.lotes)}${op('ver', 'nombres', 'Nombres de lotes', '', S.ver.nombres)}${op('ver', 'kml', 'Perímetro y caminos del KML', 'si el archivo los trae', S.ver.kml)}</div><div class="op-g"><span class="eti">Mapa base</span>${op('base', 'mono', 'Satelital monocromático', 'resaltan los colores de la lluvia', S.base !== 'color')}${op('base', 'color', 'Satelital en color', '', S.base === 'color')}</div><div class="op-g"><span class="eti">Satélite (superpuesto)</span>${op('sat', 'none', 'Sin satélite', '', S.sat === 'none')}${op('sat', 'goes', 'Nubes · infrarrojo GOES', 'mismo satélite que usa el SMN, cada 10 min', S.sat === 'goes')}${op('sat', 'imerg', 'Lluvia estimada · NASA IMERG', 'precipitación estimada por satélite', S.sat === 'imerg')}</div><div class="pie-pop"><a class="lnk" href="https://www.smn.gob.ar/satelite" target="_blank" rel="noopener">Abrir el satélite del SMN</a></div>`),
   capa: b => { S.capa = b.dataset.v; cerrarPop(); guardarUI(); refrescar(); },
+  base: b => { S.base = b.dataset.v; cerrarPop(); guardarUI(); aplicarBase(); },
   radiodef: b => { DB.config.radio = +b.dataset.v; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); guardar(); refrescar(); },
   radio: b => { const p = DB.pluvios.find(x => x.id === S.sel); if (!p) return; p.radio = radioOk(+b.dataset.v); guardar(); refrescar(); },
   radiootro: async () => {
@@ -1321,6 +1324,7 @@ async function iniciar() {
   await cargar();
   const ui = seguro(() => JSON.parse(ls.get(LS_UI) || '{}')) || {};
   S.campoId = (ui.campoId === TODOS && DB.campos.length > 1) || DB.campos.some(c => c.id === ui.campoId) ? ui.campoId : DB.campos[0]?.id || null;
+  if (ui.base === 'color') S.base = 'color';
   if (ui.ver && typeof ui.ver === 'object') ['lotes', 'nombres', 'kml'].forEach(k => { if (typeof ui.ver[k] === 'boolean') S.ver[k] = ui.ver[k]; });
   if (['dia', 'semana', 'mes', 'anio'].includes(ui.tipo)) S.periodo.tipo = ui.tipo;
   if (ui.uiv >= 5 && ['isoyetas', 'radio', 'sectores', 'lotes', 'contorno'].includes(ui.capa)) S.capa = ui.capa;

@@ -125,6 +125,8 @@ a{color:var(--acc);text-decoration:none}
 /* ---------- mapa ---------- */
 #mapaWrap{position:relative;flex:1;min-height:440px;border-radius:var(--r);overflow:hidden;border:1px solid var(--line)}
 #map{position:absolute;inset:0;background:#0b0e12}
+.base-mono .base-sat{filter:grayscale(1) brightness(.62) contrast(1.12) sepia(.18) hue-rotate(178deg) saturate(1.6)}
+
 .ov{position:absolute;z-index:500}
 .ov-tl{top:12px;left:12px;display:flex;align-items:center;gap:2px;padding:4px;max-width:calc(100% - 24px)}
 .ov-tl .sep{width:1px;height:22px;background:var(--line2);margin:0 4px}

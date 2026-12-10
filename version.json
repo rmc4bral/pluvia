@@ -1,4 +1,4 @@
 {
-  "version": "1.10",
-  "notas": "Vuelve el mapa de lluvia estilo iOS como vista inicial."
+  "version": "1.11",
+  "notas": "Mapa satelital monocromático (se puede volver a color en Capas)."
 }

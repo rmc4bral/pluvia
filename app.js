@@ -1,9 +1,9 @@
-/* Pluvia v1.19 · Registro de lluvias por pluviómetro
+/* Pluvia v1.20 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.19';
+const VERSION = '1.20';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -903,6 +903,7 @@ function renderEstad(anim = true) {
   if (!serie) S.serie = 'campo';
   $('#serieBtn span').textContent = serie ? serie.nombre : esTodos() ? 'Promedio ponderado de todos' : 'Promedio ponderado del campo';
   $('#gSub').textContent = `${nomG} · ${etiquetaPeriodo()}`;
+  $('#campoEst span').textContent = nomG;
   const vDia = f => serie ? diaP(serie.id, f) : diaG(f);
   const vRango = (x, y) => serie ? sumP(serie.id, x, y) : promG(x, y);
   const nomP = p => esTodos() ? `${p.nombre} · ${(DB.campos.find(x => x.id === p.campoId) || {}).nombre || ''}` : p.nombre;
@@ -1029,18 +1030,14 @@ const icoWx = (code, dia = 1) => { let k = wx(code)[1]; if (!dia) { if (k === 's
 const rumbo = g => ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(((g % 360) + 360) % 360 / 45) % 8];
 const CADA = 20 * 60e3;
 const CL = { ts: 0, dato: null, lugar: '', pos: null, cargando: false };
+/* el clima sigue al campo elegido en el mapa (con «Todos los campos», el centro de todos) */
 function posClima() {
-  return new Promise(res => {
-    const fuente = S.climaFuente;
-    const cc = DB.campos.find(c => c.id === fuente) || camposVis()[0];
-    const fb = cc ? { ...centro(cc), fuente: 'campo', nombre: cc.nombre } : { lat: -34.6, lng: -58.4, fuente: 'campo', nombre: 'Buenos Aires' };
-    if (fuente !== 'gps' || !navigator.geolocation) return res(fb);
-    let listo = false;
-    const fin = v => { if (!listo) { listo = true; res(v); } };
-    setTimeout(() => fin(S.geo ? { ...S.geo, fuente: 'gps' } : fb), 9000);
-    navigator.geolocation.getCurrentPosition(p => { S.geo = { lat: p.coords.latitude, lng: p.coords.longitude }; fin({ ...S.geo, fuente: 'gps' }); },
-      () => fin(S.geo ? { ...S.geo, fuente: 'gps' } : fb), { timeout: 8000, maximumAge: 15 * 60e3 });
-  });
+  const cs = camposVis();
+  if (!cs.length) return Promise.resolve({ lat: -34.6, lng: -58.4, fuente: 'campo', nombre: 'Buenos Aires' });
+  const pts = cs.flatMap(c => c.lotes.flatMap(l => l.ring).concat(pluvs(c).map(p => [p.lng, p.lat])));
+  const b = pts.length ? turf.bbox(turf.multiPoint(pts)) : null;
+  const k = b ? { lat: (b[1] + b[3]) / 2, lng: (b[0] + b[2]) / 2 } : centro(cs[0]);
+  return Promise.resolve({ ...k, fuente: 'campo', nombre: esTodos() ? 'Todos los campos' : cs[0].nombre });
 }
 async function clima() {
   if (CL.cargando) return; CL.cargando = true;
@@ -1074,7 +1071,7 @@ function pintarClima() {
   const d = CL.dato; if (!d) return;
   const cu = d.current, dl = d.daily;
   $('#clima').innerHTML = `
-  <div class="c-loc"><button class="c-lugar" data-act="climaloc" aria-label="Elegir ubicación del clima"><svg><use href="#i-pin"/></svg><span><b id="cLugar">${esc(CL.lugar)}</b><small id="cAct"></small></span><svg class="chd"><use href="#i-chd"/></svg></button></div>
+  <div class="c-loc"><div class="c-lugar"><svg><use href="#i-pin"/></svg><span><b id="cLugar">${esc(CL.lugar)}</b><small id="cAct"></small></span></div></div>
   <div class="c-now">${icoWx(cu.weather_code, cu.is_day)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Máx ${Math.round(dl.temperature_2m_max[0])}° · Mín ${Math.round(dl.temperature_2m_min[0])}° · Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
   <div class="c-det"><span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-wind"/></svg>Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h ${rumbo(cu.wind_direction_10m)}</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
   <div class="c-sem">${dl.time.map((t, i) => { const f = parse(t); return `<div class="d${i === 0 ? ' ah' : ''}" title="${esc(cap(txFecha(t)))}: ${esc(wx(dl.weather_code[i])[0])}"><span>${i === 0 ? 'Hoy' : `${cap(D3[f.getDay()])} ${f.getDate()}`}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}° <small>${Math.round(dl.temperature_2m_min[i])}°</small></b><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`; }).join('')}</div>`;
@@ -1297,7 +1294,7 @@ const A = {
     const todos = DB.campos.length > 1 ? op('campo', TODOS, 'Todos los campos', `${fha(DB.campos.reduce((n, c) => n + haLotes(c), 0))} ha`, esTodos()) : '';
     abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${todos}${lista}</div><div class="pie-pop"><button class="lnk" data-act="importar">Importar otro campo (KML o KMZ)</button></div>`);
   },
-  campo: b => { S.campoId = b.dataset.v; S.sel = null; S.serie = 'campo'; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); if (S.climaFuente !== 'gps') clima(); },
+  campo: b => { S.campoId = b.dataset.v; S.sel = null; S.serie = 'campo'; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); clima(); },
   cren: async b => { const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop(); const n = await pedirTexto('Renombrar campo', 'Nombre', c.nombre); if (n) { c.nombre = n; guardar(); refrescar(); } },
   cdel: async b => {
     const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop();
@@ -1371,8 +1368,6 @@ const A = {
   csv: () => { cerrarPop(); exportarCSV(); },
   json: () => { cerrarPop(); descargar(`pluvia-respaldo-${hoy()}.json`, JSON.stringify(DB), 'application/json'); },
   quitardemo: async () => { if (!await confirmar('Quitar el ejemplo', 'Se borra el campo de ejemplo y sus lluvias simuladas.', 'Quitar')) return; quitarDemo(); S.campoId = DB.campos[0]?.id || null; S.sel = null; guardar(); refrescar(); },
-  climaloc: b => abrirPop(b, `<div class="op-g"><span class="eti">Clima para</span>${op('climasrc', 'gps', 'Mi ubicación', 'GPS del dispositivo', S.climaFuente === 'gps')}${DB.campos.map(c => op('climasrc', c.id, esc(c.nombre), 'centro del campo', S.climaFuente === c.id)).join('')}</div><div class="pie-pop"><button class="lnk" data-act="climaref">Actualizar ahora</button></div>`),
-  climasrc: b => { S.climaFuente = b.dataset.v; cerrarPop(); guardarUI(); CL.lugar = ''; clima(); },
   climaref: () => { cerrarPop(); clima(); },
   v3d: () => abrirV3(),
   v3cerrar: () => cerrarV3(),
@@ -1388,7 +1383,7 @@ const A = {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const f = A[b.dataset.act]; if (!f) return;
-  const esAnclaPop = ['pcal', 'campos', 'serie', 'capas', 'exportar', 'climaloc', 'fcal'].includes(b.dataset.act);
+  const esAnclaPop = ['pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal'].includes(b.dataset.act);
   if (esAnclaPop && popAnchor === b && !$('#pop').hidden) { cerrarPop(); return; }
   e.preventDefault(); f(b, e);
 });

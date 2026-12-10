@@ -17,7 +17,8 @@ body{font:400 var(--f2)/1.45 'Outfit',system-ui,-apple-system,sans-serif;-webkit
   background:radial-gradient(110% 55% at 15% -8%,#1c2836 0%,transparent 62%),radial-gradient(70% 45% at 100% 0%,#17212c 0%,transparent 58%),var(--bg);background-attachment:fixed}
 button,input{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer;padding:0;-webkit-tap-highlight-color:transparent}
-svg{width:18px;height:18px;fill:currentColor;flex:none}
+svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:none}
+.leaflet-pane>svg{max-width:none;max-height:none}
 a{color:var(--acc);text-decoration:none}
 .glass{background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid var(--line);border-radius:var(--r)}
 .num{font-variant-numeric:tabular-nums}
@@ -163,6 +164,12 @@ body.con-ficha .leaflet-bottom.leaflet-right{right:354px}
 .leaflet-tooltip.tt-lote{background:none;border:0;box-shadow:none;color:#fff;font-weight:500;font-size:var(--f1);text-shadow:0 1px 3px rgba(0,0,0,.9);padding:0}
 .leaflet-tooltip.tt-lote::before{display:none}
 .z-lejos .tt-lote,.z-lejos .pm em{display:none}
+.z-lejos .pm>div{height:20px;padding:0 7px 0 4px;border-radius:10px;font-size:11px;gap:3px}
+.z-lejos .pm svg{width:12px;height:12px}
+.z-min .pm>div{width:12px;height:12px;padding:0;border-radius:50%;background:var(--acc);border:2px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5)}
+.z-min .pm>div>*{display:none}
+.z-min .pm.on>div{width:16px;height:16px;background:var(--amb)}
+.z-min .pm.ed>div{box-shadow:0 0 0 2px var(--amb),0 1px 6px rgba(0,0,0,.5)}
 .cur-add{cursor:crosshair!important}
 .pm-w{width:0!important;height:0!important}
 .pm{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}

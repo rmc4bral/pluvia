@@ -1,4 +1,4 @@
-/* Pluvia v1.01 · Registro de lluvias por pluviómetro
+/* Pluvia v1.02 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
@@ -351,7 +351,8 @@ function iniciarMapa() {
   L.control.zoom({ position: 'bottomright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(map);
   map.on('click', clicMapa);
   map.on('dblclick', e => { if (S.tool === 'area') { L.DomEvent.stop(e); terminarArea(); } });
-  map.on('zoomend', () => $('#map').classList.toggle('z-lejos', map.getZoom() < 13.5));
+  const claseZoom = () => { const z = map.getZoom(), el = $('#map'); el.classList.toggle('z-lejos', z < 14.5); el.classList.toggle('z-min', z < 13); };
+  map.on('zoomend', claseZoom); claseZoom();
 }
 function ajustar() {
   const pts = camposVis().flatMap(c => c.lotes.flatMap(l => l.ring).concat(c.perimetro || []).map(([x, y]) => [y, x]).concat(pluvs(c).map(p => [p.lat, p.lng])));
@@ -1106,7 +1107,7 @@ async function iniciar() {
   if (ui.clima && (ui.clima === 'gps' || DB.campos.some(c => c.id === ui.clima))) S.climaFuente = ui.clima;
   refrescar(); ajustar(); capaSatelite(); clima();
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
-  window.__pluvia = { DB: () => DB, S, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
+  window.__pluvia = { DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
 }
 iniciar();
 })();

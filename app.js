@@ -1,9 +1,9 @@
-/* Pluvia v1.07 · Registro de lluvias por pluviómetro
+/* Pluvia v1.08 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.07';
+const VERSION = '1.08';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -408,77 +408,105 @@ let capaLluvia = null;
 /* Isoyetas: interpolación por distancia inversa (IDW, potencia 2) en una grilla, suavizada,
    y curvas de igual lluvia con d3-contour. El alcance de cada pluviómetro (su radio) limita la extrapolación. */
 let gIso = null, isoClave = '';
-function nivelesIso(max) {
+function nivelesIso(min, max) {
   if (!(max >= .5)) return [];
-  if (S.periodo.tipo === 'dia') return [1, 5, 10, 20, 30, 50, 75, 100, 150].filter(l => l <= max);
-  const crudo = max / 7, e = 10 ** Math.floor(Math.log10(crudo)), f = crudo / e;
-  const paso = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e, out = [];
-  for (let v = paso; v <= max + 1e-9 && out.length < 12; v += paso) out.push(Math.round(v * 10) / 10);
+  const crudo = Math.max(.5, (max - min) / 6), e = 10 ** Math.floor(Math.log10(crudo)), f = crudo / e;
+  const paso = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e;
+  const out = [];
+  let v = Math.floor(min / paso) * paso;
+  if (v <= 0) { out.push(Math.min(1, paso / 2)); v = paso; }
+  for (; v <= max + 1e-9 && out.length < 10; v += paso) if (!out.length || v > out[out.length - 1]) out.push(Math.round(v * 10) / 10);
   return out;
 }
+/* Isoyetas: campo de lluvia suave (regresión por núcleo gaussiano entre pluviómetros), limitado al contorno
+   de los campos con borde difuminado, y bandas de igual lluvia sin superposición (d3-contour). */
 function dibujarIsoyetas(cs, mmP) {
   const ps = cs.flatMap(c => pluvs(c));
-  const clave = JSON.stringify([geoVer, DB.config.radio, CORTES, ps.map(p => [p.id, p.lat, p.lng, radioDe(p), Math.round((mmP[p.id] || 0) * 10)])]);
+  const clave = JSON.stringify([geoVer, CORTES, cs.map(c => c.id), ps.map(p => [p.id, p.lat, p.lng, Math.round((mmP[p.id] || 0) * 10)])]);
   if (clave === isoClave && gIso.getLayers().length) return;
   isoClave = clave; gIso.clearLayers();
   if (!ps.length || !window.d3 || !d3.contours) return;
-  const vmax = Math.max(0, ...ps.map(p => mmP[p.id] || 0));
-  const niveles = nivelesIso(vmax);
+  const vals = ps.map(p => mmP[p.id] || 0), vmin = Math.min(...vals), vmax = Math.max(...vals);
+  const niveles = nivelesIso(vmin, vmax);
   if (!niveles.length) return;
-  const lat0 = ps.reduce((a, p) => a + p.lat, 0) / ps.length, mLat = 111320, mLng = 111320 * Math.cos(lat0 * Math.PI / 180);
-  const rMax = Math.max(...ps.map(radioDe));
-  let w = Infinity, e = -Infinity, so = Infinity, n = -Infinity;
-  ps.forEach(p => { w = Math.min(w, p.lng); e = Math.max(e, p.lng); so = Math.min(so, p.lat); n = Math.max(n, p.lat); });
-  w -= rMax / mLng; e += rMax / mLng; so -= rMax / mLat; n += rMax / mLat;
-  const anchoM = (e - w) * mLng, altoM = (n - so) * mLat;
-  const cols = Math.max(40, Math.min(220, Math.round(160 * Math.min(1.4, anchoM / Math.max(anchoM, altoM)) + 40)));
-  const filas = Math.max(40, Math.min(220, Math.round(cols * altoM / anchoM)));
-  const px = ps.map(p => ({ x: (p.lng - w) * mLng, y: (n - p.lat) * mLat, r: radioDe(p), v: mmP[p.id] || 0 }));
-  const val = new Float64Array(cols * filas), cob = new Float64Array(cols * filas);
+  // dominio: contorno de cada campo (envolvente de lotes y pluviómetros) ampliado 600 m
+  const dominios = cs.map(c => {
+    const pts = c.lotes.flatMap(l => l.ring).concat(pluvs(c).map(p => [p.lng, p.lat]));
+    if (pts.length < 3) return null;
+    const h = seguro(() => turf.convex(turf.multiPoint(pts)));
+    return h && seguro(() => turf.buffer(h, .6, { units: 'kilometers' }));
+  }).filter(Boolean);
+  if (!dominios.length) return;
+  const bb = turf.bbox(fc(...dominios));
+  const lat0 = (bb[1] + bb[3]) / 2, mLat = 111320, mLng = 111320 * Math.cos(lat0 * Math.PI / 180);
+  const [w, so, e, n] = bb, anchoM = (e - w) * mLng, altoM = (n - so) * mLat;
+  const cols = Math.max(60, Math.min(260, Math.round(anchoM / 90))), filas = Math.max(60, Math.min(260, Math.round(cols * altoM / anchoM)));
   const dx = anchoM / cols, dy = altoM / filas;
+  const px = ps.map(p => ({ x: (p.lng - w) * mLng, y: (n - p.lat) * mLat, v: mmP[p.id] || 0 }));
+  // ancho del núcleo: separación típica entre pluviómetros
+  const nn = px.map((p, i) => Math.min(...px.map((q, j) => i === j ? Infinity : Math.hypot(p.x - q.x, p.y - q.y))));
+  const nnOk = nn.filter(isFinite).sort((a, b) => a - b);
+  const hb = Math.max(900, (nnOk.length ? nnOk[Math.floor(nnOk.length / 2)] : 3000) * .85), h2 = 2 * hb * hb;
+  const val = new Float64Array(cols * filas);
   for (let j = 0; j < filas; j++) for (let i = 0; i < cols; i++) {
     const x = (i + .5) * dx, y = (j + .5) * dy;
-    let sw = 0, sv = 0, c = 0, exacto = null;
+    let sw = 0, sv = 0, dmin = Infinity, vmin2 = 0;
     for (const p of px) {
-      const d2 = (x - p.x) ** 2 + (y - p.y) ** 2;
-      if (d2 < 25) { exacto = p.v; }
-      const k = 1 / (d2 + 1); sw += k; sv += k * p.v;
-      const d = Math.sqrt(d2), t = (p.r - d) / (p.r * .45);
-      if (t > c) c = Math.min(1, t);
+      const d2 = (x - p.x) ** 2 + (y - p.y) ** 2, k = Math.exp(-d2 / h2);
+      sw += k; sv += k * p.v; if (d2 < dmin) { dmin = d2; vmin2 = p.v; }
     }
-    val[j * cols + i] = exacto !== null ? exacto : sv / sw;
-    cob[j * cols + i] = c;
+    val[j * cols + i] = sw > 1e-12 ? sv / sw : vmin2;
   }
-  // suavizado (dos pasadas de caja 3x3) para curvas orgánicas
-  let a = val, b = new Float64Array(val.length);
-  for (let pasada = 0; pasada < 2; pasada++) {
-    for (let j = 0; j < filas; j++) for (let i = 0; i < cols; i++) {
-      let s2 = 0, k = 0;
-      for (let jj = Math.max(0, j - 1); jj <= Math.min(filas - 1, j + 1); jj++) for (let ii = Math.max(0, i - 1); ii <= Math.min(cols - 1, i + 1); ii++) { s2 += a[jj * cols + ii]; k++; }
-      b[j * cols + i] = s2 / k;
+  // máscara del dominio, difuminada para un borde orgánico
+  let mk = new Float64Array(cols * filas);
+  for (let j = 0; j < filas; j++) for (let i = 0; i < cols; i++) {
+    const pt = turf.point([w + (i + .5) / cols * (e - w), n - (j + .5) / filas * (n - so)]);
+    mk[j * cols + i] = dominios.some(d => turf.booleanPointInPolygon(pt, d)) ? 1 : 0;
+  }
+  const caja = (a, pasadas, r) => {
+    let b = new Float64Array(a.length);
+    for (let q = 0; q < pasadas; q++) {
+      for (let j = 0; j < filas; j++) for (let i = 0; i < cols; i++) {
+        let s2 = 0, k = 0;
+        for (let jj = Math.max(0, j - r); jj <= Math.min(filas - 1, j + r); jj++) for (let ii = Math.max(0, i - r); ii <= Math.min(cols - 1, i + r); ii++) { s2 += a[jj * cols + ii]; k++; }
+        b[j * cols + i] = s2 / k;
+      }
+      [a, b] = [b, a];
     }
-    [a, b] = [b, a];
-  }
-  for (let q = 0; q < a.length; q++) { const t = cob[q]; a[q] = t <= 0 ? -1 : a[q] * t * t * (3 - 2 * t); }
+    return a;
+  };
+  mk = caja(mk, 3, 2);
+  const suave = caja(val, 2, 1);
+  const g = new Array(cols * filas);
+  for (let q = 0; q < g.length; q++) { const t = Math.min(1, mk[q] * 1.6); g[q] = t <= .02 ? -1 : suave[q] * (t * t * (3 - 2 * t)); }
   const aLL = ([x, y]) => [n - (y / filas) * (n - so), w + (x / cols) * (e - w)];
-  const curvas = d3.contours().size([cols, filas]).smooth(true).thresholds(niveles)(Array.from(a));
+  const areaA = r => { let a = 0; for (let q = 0, m = r.length - 1; q < r.length; m = q++) a += (r[m][0] + r[q][0]) * (r[m][1] - r[q][1]); return Math.abs(a / 2); };
+  const minA = Math.max(6, cols * filas / 2500);
+  const curvas = d3.contours().size([cols, filas]).smooth(true).thresholds(niveles)(g).map(cv => ({
+    value: cv.value,
+    coordinates: cv.coordinates.filter(pol => areaA(pol[0]) >= minA).map(pol => [pol[0], ...pol.slice(1).filter(h => areaA(h) >= minA)])
+  }));
+  const anillos = cv => cv.coordinates.flatMap(pol => pol.map(r => r.map(aLL)));
   let etiquetas = 0;
-  curvas.forEach(cv => {
+  curvas.forEach((cv, k) => {
     if (!cv.coordinates.length) return;
-    const polys = cv.coordinates.map(pol => pol.map(anillo => anillo.map(aLL)));
-    L.polygon(polys, { pane: 'sect', color: '#e6f1fb', weight: .8, opacity: .55, fillColor: colorMM(cv.value), fillOpacity: .34, smoothFactor: .6 })
-      .bindTooltip(`<b>${fmm(cv.value)} mm o más</b>`, { sticky: true, className: 'tt', direction: 'top', offset: [0, -8] })
+    const sig = curvas[k + 1], hasta = sig && sig.coordinates.length ? sig.value : null;
+    // banda = esta curva menos la siguiente (relleno par-impar), sin superponer colores
+    const rings = anillos(cv).concat(sig ? anillos(sig) : []);
+    const t = niveles.length > 1 ? k / (niveles.length - 1) : 1;
+    L.polygon(rings, { pane: 'sect', stroke: false, fillColor: colorMM(cv.value), fillOpacity: .42 + .3 * t, fillRule: 'evenodd', smoothFactor: .5 })
+      .bindTooltip(`<b>${hasta !== null ? `${fmm(cv.value)} a ${fmm(hasta)} mm` : `${fmm(cv.value)} mm o más`}</b>`, { sticky: true, className: 'tt', direction: 'top', offset: [0, -8] })
       .on('click', ev => { L.DomEvent.stopPropagation(ev); clicMapa(ev); })
       .addTo(gIso);
+    L.polygon(cv.coordinates.map(pol => pol.map(r => r.map(aLL))), { pane: 'sect', color: '#e6f1fb', weight: .9, opacity: .6, fill: false, interactive: false, smoothFactor: .5 }).addTo(gIso);
     cv.coordinates.forEach(pol => {
-      const r = pol[0]; if (r.length < 24 || etiquetas > 40) return;
+      const r = pol[0]; if (r.length < 30 || etiquetas > 40) return;
       const pt = r[Math.floor(r.length * .3)];
       gIso.addLayer(L.tooltip({ permanent: true, direction: 'center', className: 'tt-iso', interactive: false }).setLatLng(aLL(pt)).setContent(fmm(cv.value)));
       etiquetas++;
     });
   });
 }
-
 /* ================= mapa ================= */
 let map, gLotes, gSect, gPluv, gDibujo, gYo, capaSat = null, satErr = 0;
 function iniciarMapa() {

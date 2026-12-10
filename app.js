@@ -1,4 +1,4 @@
-/* Pluvia v1.03 · Registro de lluvias por pluviómetro
+/* Pluvia v1.04 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
@@ -469,10 +469,10 @@ function renderMapa() {
     if (!S.ver.lotes && !colorLote) return;
     c.lotes.forEach(l => {
       const ll = l.ring.map(([x, y]) => [y, x]), q = sec.lotes[l.id];
-      if (S.ver.lotes) L.polyline(ll, { pane: 'lotes', color: '#000', weight: 4, opacity: .3, interactive: false }).addTo(gLotes);
+      if (S.ver.lotes) L.polyline(ll, { pane: 'lotes', color: '#000', weight: 2.4, opacity: .14, interactive: false }).addTo(gLotes);
       const interact = S.capa !== 'sectores' && S.capa !== 'radio' && !S.tool;
       const pol = L.polygon(ll, {
-        pane: 'lotes', stroke: S.ver.lotes, color: '#ffffff', weight: 1.8, opacity: .95, interactive: interact,
+        pane: 'lotes', stroke: S.ver.lotes, color: '#ffffff', weight: 1, opacity: .5, interactive: interact,
         fill: colorLote || interact, fillColor: colorLote ? colorMM(lm[l.id]) : '#fff', fillOpacity: colorLote ? (lm[l.id] > 0 ? .58 : .12) : 0
       });
       if (interact) pol.bindTooltip(`<b>Lote ${esc(l.nombre || '')}</b><br>${fha(q ? q.ha : 0)} ha · ${fmm(lm[l.id])} mm promedio${varios ? `<br>${esc(c.nombre)}` : ''}`, { sticky: true, className: 'tt', direction: 'top', offset: [0, -8] })

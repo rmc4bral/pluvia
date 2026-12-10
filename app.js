@@ -1,9 +1,9 @@
-/* Pluvia v1.21 · Registro de lluvias por pluviómetro
+/* Pluvia v1.22 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.21';
+const VERSION = '1.22';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -78,7 +78,7 @@ function norm(j) {
 let servidor = false, tGuardar = null, guardando = false, pendiente = false;
 const hdr = () => ({ 'Content-Type': 'application/json', 'X-Pluvia': '1' });
 const api = (accion, cuerpo) => fetch('api.php?accion=' + accion, { method: cuerpo ? 'POST' : 'GET', headers: hdr(), body: cuerpo ? JSON.stringify(cuerpo) : undefined, cache: 'no-store', credentials: 'same-origin' });
-let USUARIO = null;
+let USUARIO = null, SES = {};
 function setSync(clase, txt) { const s = $('#sync'); s.className = 'sync ' + clase; s.lastElementChild.textContent = txt; s.title = txt; }
 
 async function sesion() {
@@ -97,7 +97,7 @@ async function cargar() {
       else await pantallaLogin({ sinConexion: true });
     } else if (se) {
       servidor = true;
-      if (!se.logueado) await pantallaLogin(se); else USUARIO = se.usuario;
+      if (!se.logueado) await pantallaLogin(se); else { USUARIO = se.usuario; SES = { rol: se.rol, recordar: se.recordar }; }
       try {
         const r = await api('leer');
         if (r.status === 401) { await pantallaLogin({ vencida: true }); const r2 = await api('leer'); if (r2.ok) { const j = await r2.json(); if (!j.vacio) DB = norm(j); } }
@@ -170,7 +170,7 @@ function pantallaLogin(op = {}) {
         const r = await api(inicial ? 'inicial' : 'login', cuerpo);
         const j = await r.json().catch(() => ({}));
         if (r.ok && j.ok) {
-          USUARIO = j.usuario; ls.set(LS_USR, j.usuario);
+          USUARIO = j.usuario; SES = { rol: j.rol, recordar: j.recordar }; ls.set(LS_USR, j.usuario);
           if (recordar) ls.set(LS_OFF, String(Date.now() + 30 * 864e5)); else ls.del(LS_OFF);
           el.hidden = true; el.innerHTML = ''; resolve(); return;
         }
@@ -190,6 +190,40 @@ async function cerrarSesion() {
   try { await api('salir', {}); } catch (e) { /* igual se limpia */ }
   [LS_DATOS, LS_PEND, LS_OFF].forEach(k => ls.del(k));
   location.replace(location.pathname);
+}
+const iniciales = u => { const p = String(u || '?').split(/[._-]+/).filter(Boolean); return (p.length > 1 ? p[0][0] + p[1][0] : String(u || '?').slice(0, 2)).toUpperCase(); };
+function botonUsuario() {
+  if (!servidor || !USUARIO || $('#usrBtn')) return;
+  const b = document.createElement('button');
+  b.id = 'usrBtn'; b.className = 'usr'; b.dataset.act = 'usuario'; b.setAttribute('aria-label', 'Tu usuario');
+  b.innerHTML = `<span class="usr-av">${esc(iniciales(USUARIO))}</span><span class="usr-n">${esc(USUARIO)}</span><svg class="chd"><use href="#i-chd"/></svg>`;
+  $('.top-der').appendChild(b);
+}
+async function panelUsuarios() {
+  const m = $('#modal'), box = m.firstElementChild;
+  let lista = [];
+  try { const r = await api('usuarios'); const j = await r.json(); if (!r.ok) throw new Error(j.error); lista = j.usuarios || []; }
+  catch (e) { toast(e.message || 'No se pudo leer la lista de usuarios', 'err'); return; }
+  box.innerHTML = `<div class="usr-pan"><div class="usr-pan-cab"><h3>Usuarios</h3><button class="ico" data-act="ucerrar" aria-label="Cerrar"><svg><use href="#i-x"/></svg></button></div>
+    <ul class="usr-lista">${lista.map(x => `<li><span class="usr-av">${esc(iniciales(x.usuario))}</span><div><b>${esc(x.usuario)}</b><small>${x.rol === 'admin' ? 'Administrador' : 'Operario'}${x.creado ? ' · desde ' + esc(txFecha(String(x.creado).slice(0, 10))) : ''}${x.usuario === USUARIO ? ' · vos' : ''}</small></div>${x.usuario === USUARIO ? '' : `<button class="ico sm" data-act="uborrar" data-v="${esc(x.usuario)}" aria-label="Quitar ${esc(x.usuario)}"><svg><use href="#i-trash"/></svg></button>`}</li>`).join('')}</ul>
+    <form id="uForm" class="usr-form" novalidate><span class="eti">Agregar usuario</span>
+      <div class="fld"><label class="eti" for="uNom">Usuario</label><input id="uNom" class="in" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="operario1"></div>
+      <div class="fld"><label class="eti" for="uPass">Contraseña inicial</label><input id="uPass" class="in" type="password" autocomplete="new-password" maxlength="128" placeholder="al menos 8 caracteres"></div>
+      <div class="fld"><span class="eti">Rol</span><div class="chips"><button type="button" data-act="urol" data-v="operario" class="on">Operario</button><button type="button" data-act="urol" data-v="admin">Administrador</button></div></div>
+      <p class="lg-err" id="uErr" role="alert"></p>
+      <button class="btn-p" type="submit"><svg><use href="#i-plus"/></svg>Agregar usuario</button>
+    </form></div>`;
+  m.hidden = false; m.onclick = e => { if (e.target === m) m.hidden = true; };
+  $('#uForm').onsubmit = async e => {
+    e.preventDefault();
+    const usuario = $('#uNom').value.trim().toLowerCase(), clave = $('#uPass').value, rol = $('#uForm .chips .on').dataset.v;
+    const err = t => { $('#uErr').textContent = t; };
+    if (!/^[a-z0-9._-]{3,32}$/.test(usuario)) { err('Usá de 3 a 32 letras minúsculas, números, puntos o guiones'); $('#uNom').focus(); return; }
+    if (clave.length < 8) { err('La contraseña debe tener al menos 8 caracteres'); $('#uPass').focus(); return; }
+    const r = await api('crearUsuario', { usuario, clave, rol }); const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) { err(j.error || 'No se pudo agregar el usuario'); return; }
+    toast(`Usuario ${usuario} agregado`, 'ok'); panelUsuarios();
+  };
 }
 async function cambiarClave() {
   const actual = await pedirTexto('Cambiar contraseña', 'Contraseña actual', '', 'password'); if (actual === null) return;
@@ -1210,7 +1244,7 @@ document.addEventListener('pointerdown', e => {
 }, true);
 window.addEventListener('resize', () => { posPop(); });
 document.addEventListener('scroll', posPop, true);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (V3.abierta && $('#pop').hidden) { if ($('#v3d').classList.contains('v3d-max')) { maxV3(); return; } if (!document.fullscreenElement) cerrarV3(); return; } if (!$('#pop').hidden) cerrarPop(); else if (S.tool) salirHerr(); else if (S.sel) cerrarFicha(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden && $('.usr-pan')) { $('#modal').hidden = true; return; } if (e.key === 'Escape') { if (V3.abierta && $('#pop').hidden) { if ($('#v3d').classList.contains('v3d-max')) { maxV3(); return; } if (!document.fullscreenElement) cerrarV3(); return; } if (!$('#pop').hidden) cerrarPop(); else if (S.tool) salirHerr(); else if (S.sel) cerrarFicha(); } });
 
 function abrirCal(anchor, o) {
   CAL = { ...o, vista: parse(o.valor || o.desde || hoy()), ini: null, anchor };
@@ -1361,8 +1395,22 @@ const A = {
   herrno: () => { salirHerr(); refrescar(); },
   herrsalir: () => salirHerr(),
   importar: () => { cerrarPop(); $('#fArchivo').click(); },
-  exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>${servidor ? `<div class="op-g"><span class="eti">Sesión${USUARIO ? ' · ' + esc(USUARIO) : ''}</span>${op('pass', '', 'Cambiar contraseña', '')}${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>` : ''}`),
+  exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>`),
   pass: () => { cerrarPop(); cambiarClave(); },
+  usuario: b => {
+    const admin = SES.rol === 'admin';
+    abrirPop(b, `<div class="usr-cab"><span class="usr-av">${esc(iniciales(USUARIO))}</span><div><b>${esc(USUARIO || '')}</b><small>${admin ? 'Administrador' : 'Operario'} · ${SES.recordar ? 'sesión mantenida 30 días' : 'sesión de 12 h sin uso'}</small></div></div><div class="op-g">${op('pass', '', 'Cambiar contraseña', '')}${admin ? op('usuarios', '', 'Administrar usuarios', 'agregar o quitar accesos') : ''}</div><div class="op-g">${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>`);
+  },
+  usuarios: () => { cerrarPop(); panelUsuarios(); },
+  urol: b => { b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); },
+  uborrar: async b => {
+    const u = b.dataset.v;
+    if (!await confirmar('Quitar usuario', `Se quita el acceso de ${u}. Si tiene una sesión abierta, se cierra.`, 'Quitar')) { panelUsuarios(); return; }
+    const r = await api('borrarUsuario', { usuario: u }); const j = await r.json().catch(() => ({}));
+    toast(r.ok && j.ok ? `Se quitó el acceso de ${u}` : (j.error || 'No se pudo quitar el usuario'), r.ok && j.ok ? 'ok' : 'err');
+    panelUsuarios();
+  },
+  ucerrar: () => { $('#modal').hidden = true; },
   salir: () => { cerrarPop(); cerrarSesion(); },
   migrar: () => migrar(),
   csv: () => { cerrarPop(); exportarCSV(); },
@@ -1383,7 +1431,7 @@ const A = {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const f = A[b.dataset.act]; if (!f) return;
-  const esAnclaPop = ['pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal'].includes(b.dataset.act);
+  const esAnclaPop = ['pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
   if (esAnclaPop && popAnchor === b && !$('#pop').hidden) { cerrarPop(); return; }
   e.preventDefault(); f(b, e);
 });
@@ -1608,7 +1656,7 @@ async function iniciar() {
   $('#verBtn span').textContent = 'v' + VERSION; $('#refBtn').dataset.tip = `Actualizar página · v${VERSION}`; $('#pieVer').textContent = 'Pluvia v' + VERSION;
   refrescar(); ajustar(); capaSatelite(); clima();
   setTimeout(() => buscarVersion(false), 2500);
-  avisoGithub(); recibirDeGithub();
+  avisoGithub(); recibirDeGithub(); botonUsuario();
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
   window.__pluvia = { V3, VERSION, buscarVersion, DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
 }

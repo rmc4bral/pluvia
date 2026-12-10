@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.21 · rodma.dev
+ * Pluvia v1.22 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -77,7 +77,7 @@ function usuario_actual(): ?string {
     iniciar_sesion();
     $u = $_SESSION['usuario'] ?? null;
     $exp = (int)($_SESSION['exp'] ?? 0);
-    if (!$u || $exp < time()) { cerrar_sesion(); return null; }
+    if (!$u || $exp < time() || rol_de((string)$u) === null) { cerrar_sesion(); return null; }
     if (empty($_SESSION['recordar'])) $_SESSION['exp'] = time() + INACTIVIDAD;
     return (string)$u;
 }
@@ -117,6 +117,7 @@ function exito(): void { $t = json_archivo(INTENTOS, []); unset($t[clave_ip()]);
 /* ---------- usuarios ---------- */
 function usuarios(): array { return json_archivo(USUARIOS, ['usuarios' => []])['usuarios'] ?? []; }
 function hash_clave(string $c): string { return defined('PASSWORD_ARGON2ID') ? password_hash($c, PASSWORD_ARGON2ID) : password_hash($c, PASSWORD_DEFAULT); }
+function rol_de(string $u): ?string { foreach (usuarios() as $x) if ($x['u'] === $u) return (string)($x['rol'] ?? 'operario'); return null; }
 function nombre_ok(string $u): bool { return (bool)preg_match('/^[a-z0-9._-]{3,32}$/', $u); }
 
 $accion = $_GET['accion'] ?? '';
@@ -125,7 +126,8 @@ if ($metodo === 'POST' && ($_SERVER['HTTP_X_PLUVIA'] ?? '') !== '1') salir(403, 
 
 if ($accion === 'sesion') {
     $u = usuario_actual();
-    salir(200, ['logueado' => $u !== null, 'usuario' => $u, 'sinUsuarios' => !usuarios()]);
+    $r = $u ? rol_de($u) : null;
+    salir(200, ['logueado' => $u !== null, 'usuario' => $u, 'rol' => $r, 'recordar' => $u ? !empty($_SESSION['recordar']) : null, 'sinUsuarios' => !usuarios()]);
 }
 
 if ($accion === 'login' && $metodo === 'POST') {
@@ -141,7 +143,7 @@ if ($accion === 'login' && $metodo === 'POST') {
     if (!$reg || !$ok) { usleep(600000); fallo(); salir(401, ['error' => 'credenciales', 'espera' => bloqueado()]); }
     exito();
     abrir_sesion($u, !empty($j['recordar']));
-    salir(200, ['ok' => true, 'usuario' => $u]);
+    salir(200, ['ok' => true, 'usuario' => $u, 'rol' => rol_de($u), 'recordar' => !empty($j['recordar'])]);
 }
 
 if ($accion === 'inicial' && $metodo === 'POST') {
@@ -158,7 +160,7 @@ if ($accion === 'inicial' && $metodo === 'POST') {
     guardar_json(USUARIOS, ['usuarios' => [['u' => $u, 'h' => hash_clave($c), 'rol' => 'admin', 'creado' => date('c')]]]);
     exito();
     abrir_sesion($u, !empty($j['recordar']));
-    salir(200, ['ok' => true, 'usuario' => $u]);
+    salir(200, ['ok' => true, 'usuario' => $u, 'rol' => 'admin', 'recordar' => !empty($j['recordar'])]);
 }
 
 /* ---------- desde acá, todo exige sesión ---------- */
@@ -184,6 +186,37 @@ if ($accion === 'cambiarClave' && $metodo === 'POST') {
         salir(200, ['ok' => true]);
     }
     salir(404, ['error' => 'Usuario inexistente']);
+}
+
+/* ---------- administración de usuarios (solo administradores) ---------- */
+if (in_array($accion, ['usuarios', 'crearUsuario', 'borrarUsuario'], true)) {
+    if (rol_de($usuario) !== 'admin') salir(403, ['error' => 'Solo un administrador puede gestionar usuarios']);
+    $lista = usuarios();
+    if ($accion === 'usuarios' && $metodo === 'GET') {
+        salir(200, ['usuarios' => array_map(fn($x) => ['usuario' => $x['u'], 'rol' => $x['rol'] ?? 'operario', 'creado' => $x['creado'] ?? null], $lista)]);
+    }
+    if ($accion === 'crearUsuario' && $metodo === 'POST') {
+        $j = cuerpo();
+        $u = strtolower(trim((string)($j['usuario'] ?? '')));
+        $c = (string)($j['clave'] ?? '');
+        $r = ($j['rol'] ?? '') === 'admin' ? 'admin' : 'operario';
+        if (!nombre_ok($u)) salir(400, ['error' => 'El usuario debe tener de 3 a 32 letras minúsculas, números, puntos o guiones']);
+        foreach ($lista as $x) if ($x['u'] === $u) salir(409, ['error' => 'Ese usuario ya existe']);
+        if (mb_strlen($c) < 8 || mb_strlen($c) > 128) salir(400, ['error' => 'La contraseña debe tener al menos 8 caracteres']);
+        if (count($lista) >= 50) salir(400, ['error' => 'Se alcanzó el máximo de usuarios']);
+        $lista[] = ['u' => $u, 'h' => hash_clave($c), 'rol' => $r, 'creado' => date('c'), 'por' => $usuario];
+        guardar_json(USUARIOS, ['usuarios' => $lista]);
+        salir(200, ['ok' => true]);
+    }
+    if ($accion === 'borrarUsuario' && $metodo === 'POST') {
+        $u = strtolower(trim((string)(cuerpo()['usuario'] ?? '')));
+        if ($u === $usuario) salir(400, ['error' => 'No podés borrar tu propio usuario']);
+        $nueva = array_values(array_filter($lista, fn($x) => $x['u'] !== $u));
+        if (count($nueva) === count($lista)) salir(404, ['error' => 'Usuario inexistente']);
+        guardar_json(USUARIOS, ['usuarios' => $nueva]);
+        salir(200, ['ok' => true]);
+    }
+    salir(400, ['error' => 'Acción no válida']);
 }
 
 if ($accion === 'leer' && $metodo === 'GET') {

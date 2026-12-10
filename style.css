@@ -140,6 +140,9 @@ body.con-ficha .ov-tr .btn-t:not(.prim){width:40px;padding:0;justify-content:cen
 .ley-t b{color:var(--ink);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ley-b{height:8px;border-radius:2px}
 .ley-n{display:flex;justify-content:space-between;font-size:var(--f1);color:var(--mut);margin-top:4px}
+.ley-c{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;font-size:var(--f1);color:var(--ink);margin-top:2px}
+.capa-lluvia{position:absolute;left:0;top:0;pointer-events:none;transition:opacity .25s;mix-blend-mode:normal}
+.pop-chips{padding:6px 10px 8px}
 .ov-bc{left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:5px 5px 5px 14px;white-space:nowrap}
 .ov-bc span{color:var(--mut);margin-right:6px}
 .ov-bc .btn-s{height:32px}

@@ -1,9 +1,9 @@
-/* Pluvia v1.17 · Registro de lluvias por pluviómetro
+/* Pluvia v1.18 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.17';
+const VERSION = '1.18';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1270,7 +1270,9 @@ const A = {
   herrno: () => { salirHerr(); refrescar(); },
   herrsalir: () => salirHerr(),
   importar: () => { cerrarPop(); $('#fArchivo').click(); },
-  exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>`),
+  exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>${servidor ? `<div class="op-g"><span class="eti">Acceso</span>${op('clave', '', protegida ? 'Cambiar la clave' : 'Proteger con clave', protegida ? 'los datos ya están protegidos' : 'hoy cualquiera con el link puede ver y cargar')}</div>` : ''}`),
+  clave: () => { cerrarPop(); definirClave(); },
+  migrar: () => migrar(),
   csv: () => { cerrarPop(); exportarCSV(); },
   json: () => { cerrarPop(); descargar(`pluvia-respaldo-${hoy()}.json`, JSON.stringify(DB), 'application/json'); },
   quitardemo: async () => { if (!await confirmar('Quitar el ejemplo', 'Se borra el campo de ejemplo y sus lluvias simuladas.', 'Quitar')) return; quitarDemo(); S.campoId = DB.campos[0]?.id || null; S.sel = null; guardar(); refrescar(); },
@@ -1396,6 +1398,78 @@ function cerrarV3() {
   const box = $('#v3d'); box.hidden = true; box.innerHTML = ''; document.body.classList.remove('en-3d');
 }
 
+/* ================= traslado desde GitHub Pages a pluvia.acopia.app ================= */
+const DESTINO = 'https://pluvia.acopia.app/';
+const enGithub = () => location.hostname.endsWith('github.io') || ls.get('pluvia.forzarMigrar') === '1';
+async function migrar() {
+  const local = norm(JSON.parse(JSON.stringify(DB)));
+  const demoIds = new Set(local.campos.filter(c => c.demo).map(c => c.id));
+  const demoP = new Set(local.pluvios.filter(p => demoIds.has(p.campoId)).map(p => p.id));
+  local.campos = local.campos.filter(c => !demoIds.has(c.id)); local.pluvios = local.pluvios.filter(p => !demoP.has(p.id)); local.registros = local.registros.filter(r => !demoP.has(r.pluvioId));
+  if (!local.campos.length) { location.href = DESTINO; return; }
+  if (!await confirmar('Pasar tus datos a pluvia.acopia.app', `Se envían ${local.campos.length} campos, ${local.pluvios.length} pluviómetros y ${local.registros.length} registros. Si un campo ya existe allá con el mismo nombre, se unen en uno solo.`, 'Pasar mis datos', false)) return;
+  toast('Enviando tus datos…');
+  let clave = ls.get('pluvia.claveDestino') || '';
+  const hd = () => { const h = { 'Content-Type': 'application/json' }; if (clave) h['X-Clave'] = clave; return h; };
+  try {
+    for (let intento = 0; intento < 5; intento++) {
+      let r = await fetch(DESTINO + 'api.php?accion=leer', { headers: hd(), cache: 'no-store' });
+      if (r.status === 401) { const k = await pedirTexto('Clave de pluvia.acopia.app', 'Clave', '', 'password', 'La web nueva está protegida con clave.'); if (k === null) return; clave = k; continue; }
+      if (!r.ok) throw new Error('leer');
+      const j = await r.json(), remoto = j.vacio ? vacio() : norm(j);
+      remoto.rev = +j.rev || 0;
+      // un mismo campo importado en los dos lados se une: queda el de este equipo
+      remoto.campos.slice().forEach(rc => {
+        const lc = local.campos.find(c => c.id !== rc.id && c.nombre.toLowerCase() === rc.nombre.toLowerCase());
+        if (!lc) return;
+        remoto.pluvios.forEach(p => { if (p.campoId === rc.id) p.campoId = lc.id; });
+        remoto.campos = remoto.campos.filter(c => c !== rc); remoto.borrados.push(rc.id);
+      });
+      const out = fusionar(remoto, local); out.rev = remoto.rev;
+      r = await fetch(DESTINO + 'api.php?accion=guardar', { method: 'POST', headers: hd(), body: JSON.stringify(out) });
+      if (r.status === 409) continue;
+      if (r.status === 401) { clave = ''; continue; }
+      const k = await r.json().catch(() => null);
+      if (!r.ok || !k || !k.ok) throw new Error('guardar');
+      if (clave) ls.set('pluvia.claveDestino', clave);
+      ls.set('pluvia.migrado', String(Date.now()));
+      toast('Listo: tus datos ya están en pluvia.acopia.app. Abriendo…', 'ok');
+      setTimeout(() => { location.href = DESTINO; }, 1400);
+      return;
+    }
+    throw new Error('reintentos');
+  } catch (e) { toast('No se pudieron enviar los datos. Revisá la conexión e intentá de nuevo.', 'err'); }
+}
+function avisoGithub() {
+  if (!enGithub()) return;
+  const ya = ls.get('pluvia.migrado');
+  const b = document.createElement('button');
+  b.className = 'nueva migra'; b.dataset.act = 'migrar';
+  b.innerHTML = `<svg><use href="#i-upload"/></svg><span>${ya ? 'Abrir' : 'Pasar mis datos a'}<i> pluvia.acopia.app</i></span>`;
+  b.title = ya ? 'Tus datos ya se enviaron. Abrí la web nueva.' : 'Pluvia ahora está en pluvia.acopia.app: enviá lo que cargaste en este equipo';
+  $('.top-der').prepend(b);
+  if (!ya) setTimeout(() => toast('Pluvia ahora está en pluvia.acopia.app. Tocá «Pasar mis datos» para llevar lo que cargaste.'), 1800);
+}
+
+/* ================= clave de acceso al servidor ================= */
+let protegida = false;
+async function estadoClave() { if (!servidor) return; try { const r = await fetch('api.php?accion=estado', { cache: 'no-store' }); const j = await r.json(); protegida = !!j.protegida; } catch (e) { /* sin dato */ } }
+async function definirClave() {
+  const n = await pedirTexto(protegida ? 'Cambiar la clave' : 'Proteger con clave', 'Clave nueva', '', 'password', 'Entre 6 y 64 caracteres. Se pide una vez en cada equipo.');
+  if (n === null) return;
+  if (n.length < 6) { toast('La clave debe tener al menos 6 caracteres', 'err'); return; }
+  const c = await pedirTexto('Repetí la clave', 'Clave nueva', '', 'password');
+  if (c === null) return;
+  if (c !== n) { toast('Las claves no coinciden', 'err'); return; }
+  try {
+    const r = await fetch('api.php?accion=clave', { method: 'POST', headers: hdr(), body: JSON.stringify({ nueva: n }) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j || !j.ok) throw new Error(j && j.error || 'clave');
+    ls.set(LS_CLAVE, n); protegida = true;
+    toast(protegida ? 'Clave guardada. Los demás equipos la van a pedir al abrir.' : 'Clave guardada', 'ok');
+  } catch (e) { toast(e.message && e.message !== 'clave' ? e.message : 'No se pudo guardar la clave', 'err'); }
+}
+
 /* ================= aviso de versión nueva ================= */
 let verRemota = null, notasRemotas = '';
 const cmpVer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
@@ -1450,6 +1524,7 @@ async function iniciar() {
   $('#verBtn span').textContent = 'v' + VERSION; $('#refBtn').dataset.tip = `Actualizar página · v${VERSION}`; $('#pieVer').textContent = 'Pluvia v' + VERSION;
   refrescar(); ajustar(); capaSatelite(); clima();
   setTimeout(() => buscarVersion(false), 2500);
+  avisoGithub(); estadoClave();
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
   window.__pluvia = { V3, VERSION, buscarVersion, DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
 }

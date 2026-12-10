@@ -86,6 +86,7 @@ a{color:var(--acc);text-decoration:none}
 .nueva svg{width:16px;height:16px}
 .nueva b{font-weight:600}
 .nueva i{font-style:normal}
+.nueva.migra{animation:none}
 .nueva:hover{filter:brightness(1.08)}
 @keyframes brillo{50%{box-shadow:0 0 0 5px rgba(76,180,255,.22)}}
 

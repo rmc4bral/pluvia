@@ -32,7 +32,7 @@ a{color:var(--acc);text-decoration:none}
 .ico{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:var(--r);color:var(--mut)}
 .ico:hover{background:var(--hov);color:var(--ink)}
 .ico.sm{width:32px;height:32px}.ico.sm svg{width:16px;height:16px}
-.btn-t{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:var(--r);color:var(--mut);white-space:nowrap}
+.btn-t{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:var(--r);color:var(--mut);white-space:nowrap}
 .btn-t:hover,.btn-t.on{background:var(--hov);color:var(--ink)}
 .btn-t.on{color:var(--acc)}
 .btn-p{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 18px;border-radius:var(--r);background:var(--acc);color:#04121f;font-weight:500;white-space:nowrap}
@@ -65,11 +65,11 @@ a{color:var(--acc);text-decoration:none}
 .plbl:hover{background:var(--hov)}
 
 /* ---------- vista principal: alto completo ---------- */
-.vista{height:100dvh;display:flex;flex-direction:column;gap:12px;padding:0 14px 14px}
-.top{display:flex;align-items:center;justify-content:space-between;gap:12px;height:56px;flex:none}
+.vista{height:100dvh;display:flex;flex-direction:column;gap:8px;padding:0 14px 12px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;height:40px;flex:none}
 .marca{display:flex;align-items:center;gap:10px;white-space:nowrap}
-.marca svg{width:24px;height:24px;color:var(--acc)}
-.marca span{font-size:var(--f3);font-weight:600;letter-spacing:-.01em}
+.marca svg{width:20px;height:20px;color:var(--acc)}
+.marca span{font-size:17px;font-weight:600;letter-spacing:-.01em}
 .marca small{color:var(--mut);font-size:var(--f2);padding-left:10px;border-left:1px solid var(--line2)}
 .top-der{display:flex;align-items:center;gap:4px}
 .sync{display:inline-flex;align-items:center;gap:8px;color:var(--mut);font-size:var(--f1);margin-right:8px;white-space:nowrap}
@@ -79,10 +79,10 @@ a{color:var(--acc);text-decoration:none}
 .tip-b::after{content:attr(data-tip);position:absolute;top:calc(100% + 8px);right:0;transform:translateY(-4px);opacity:0;pointer-events:none;white-space:nowrap;padding:8px 12px;border-radius:var(--r);background:var(--glass-f);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid var(--line2);color:var(--ink);font-size:var(--f2);font-weight:500;box-shadow:0 8px 24px rgba(0,0,0,.4);transition:opacity .16s,transform .16s;z-index:1600}
 .tip-b:hover::after,.tip-b:focus-visible::after{opacity:1;transform:none}
 @media (hover:none){.tip-b::after{display:none}}
-.btn-t.ref{width:36px;padding:0;justify-content:center}
-.ver{display:inline-flex;align-items:center;height:32px;padding:0 8px;margin-left:4px;border-radius:var(--r);color:var(--dim);font-size:var(--f1)}
+.btn-t.ref{width:32px;padding:0;justify-content:center}
+.ver{display:inline-flex;align-items:center;height:28px;padding:0 8px;margin-left:4px;border-radius:var(--r);color:var(--dim);font-size:var(--f1)}
 .ver:hover{background:var(--hov);color:var(--ink)}
-.nueva{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;margin-left:6px;border-radius:var(--r);background:var(--acc);color:#04121f;font-size:var(--f2);font-weight:500;white-space:nowrap;animation:brillo 2.4s ease-in-out infinite}
+.nueva{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;margin-left:6px;border-radius:var(--r);background:var(--acc);color:#04121f;font-size:var(--f2);font-weight:500;white-space:nowrap;animation:brillo 2.4s ease-in-out infinite}
 .nueva svg{width:16px;height:16px}
 .nueva b{font-weight:600}
 .nueva i{font-style:normal}
@@ -369,8 +369,8 @@ body.v3-max{overflow:hidden}
   .kpis>div:nth-child(n+3){border-top:1px solid var(--line)}
 }
 @media (max-width:760px){
-  .vista{height:auto;padding:0 8px 8px;gap:8px}
-  .top{height:52px}
+  .vista{height:auto;padding:0 8px 8px;gap:6px}
+  .top{height:44px}
   .marca small,.btn-t span,.ver,.nueva i{display:none}
   .sync span{display:none}
   .clima>div{padding:8px 12px}

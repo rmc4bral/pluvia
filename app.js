@@ -1,9 +1,9 @@
-/* Pluvia v1.16 · Registro de lluvias por pluviómetro
+/* Pluvia v1.17 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.16';
+const VERSION = '1.17';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);

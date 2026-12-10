@@ -1,0 +1,19 @@
+# Pluvia · Rodma Sistemas — reglas de seguridad del sitio
+Options -Indexes
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+  # archivos internos: repositorio, notas y datos
+  RewriteRule (^|/)\.git(/|$) - [F,L]
+  RewriteRule ^(README\.md|\.gitignore|datos/.*)$ - [F,L]
+</IfModule>
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "same-origin"
+  Header always set Permissions-Policy "geolocation=(self), camera=(), microphone=()"
+  Header always set Content-Security-Policy "frame-ancestors 'none'"
+</IfModule>

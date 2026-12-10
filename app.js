@@ -1,9 +1,9 @@
-/* Pluvia v1.18 · Registro de lluvias por pluviómetro
+/* Pluvia v1.19 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.18';
+const VERSION = '1.19';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -17,6 +17,7 @@ const hoy = () => ymd(new Date());
 const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const M3 = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const D3 = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const pl = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const nf1 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 const nf0 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
@@ -37,7 +38,7 @@ const fc = (...a) => turf.featureCollection(a);
 const movil = () => window.matchMedia('(max-width:760px)').matches;
 
 /* ================= estado ================= */
-const LS_DATOS = 'pluvia.datos.v1', LS_CLAVE = 'pluvia.clave', LS_UI = 'pluvia.ui.v1', LS_PEND = 'pluvia.pendiente';
+const LS_DATOS = 'pluvia.datos.v1', LS_UI = 'pluvia.ui.v1', LS_PEND = 'pluvia.pendiente', LS_OFF = 'pluvia.offlineHasta', LS_USR = 'pluvia.usuario';
 let DB = vacio();
 const S = {
   campoId: null, sel: null, edit: false, tool: null, dibujo: [],
@@ -75,31 +76,39 @@ function norm(j) {
 
 /* ================= guardado (servidor + copia local) ================= */
 let servidor = false, tGuardar = null, guardando = false, pendiente = false;
-const hdr = () => { const h = { 'Content-Type': 'application/json' }; const k = ls.get(LS_CLAVE); if (k) h['X-Clave'] = k; return h; };
-const api = (accion, cuerpo) => fetch('api.php?accion=' + accion, { method: cuerpo ? 'POST' : 'GET', headers: hdr(), body: cuerpo ? JSON.stringify(cuerpo) : undefined, cache: 'no-store' });
+const hdr = () => ({ 'Content-Type': 'application/json', 'X-Pluvia': '1' });
+const api = (accion, cuerpo) => fetch('api.php?accion=' + accion, { method: cuerpo ? 'POST' : 'GET', headers: hdr(), body: cuerpo ? JSON.stringify(cuerpo) : undefined, cache: 'no-store', credentials: 'same-origin' });
+let USUARIO = null;
 function setSync(clase, txt) { const s = $('#sync'); s.className = 'sync ' + clase; s.lastElementChild.textContent = txt; s.title = txt; }
 
+async function sesion() {
+  try {
+    const r = await fetch('api.php?accion=sesion', { cache: 'no-store', credentials: 'same-origin' });
+    if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) return null;
+    return await r.json();
+  } catch (e) { return 'offline'; }
+}
 async function cargar() {
-  if (location.protocol.startsWith('http')) {
-    for (let i = 0; i < 3; i++) {
+  if (location.protocol.startsWith('http') && !enGithub()) {
+    const se = await sesion();
+    if (se === 'offline') {
+      // sin conexión: solo con una sesión recordada en este equipo
+      if (+ls.get(LS_OFF) > Date.now()) { servidor = true; USUARIO = ls.get(LS_USR); }
+      else await pantallaLogin({ sinConexion: true });
+    } else if (se) {
+      servidor = true;
+      if (!se.logueado) await pantallaLogin(se); else USUARIO = se.usuario;
       try {
         const r = await api('leer');
-        if (r.status === 401) {
-          const k = await pedirTexto('Clave de acceso', 'Clave', '', 'password', 'Ingresá la clave configurada en api.php.');
-          if (k === null) break;
-          ls.set(LS_CLAVE, k); continue;
-        }
-        if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
-          const j = await r.json(); servidor = true;
-          if (!j.vacio) DB = norm(j);
-        }
-      } catch (e) { /* sin servidor */ }
-      break;
+        if (r.status === 401) { await pantallaLogin({ vencida: true }); const r2 = await api('leer'); if (r2.ok) { const j = await r2.json(); if (!j.vacio) DB = norm(j); } }
+        else if (r.ok) { const j = await r.json(); if (!j.vacio) DB = norm(j); }
+      } catch (e) { /* se usa la copia de este equipo */ }
     }
   }
   const local = seguro(() => norm(JSON.parse(ls.get(LS_DATOS) || 'null')));
   const sinSubir = ls.get(LS_PEND) === '1';
   if (!servidor) { if (local && local.campos.length) DB = local; }
+  else if (!DB.rev && !DB.campos.length && local && local.campos.length && USUARIO && +ls.get(LS_OFF) > Date.now()) { DB = local; }
   else if (local && sinSubir && local.campos.length) {
     // cambios hechos en este equipo que no llegaron al servidor (cierre o sin señal en el campo)
     if (local.rev === DB.rev) DB = local; else { const rev = DB.rev; DB = fusionar(DB, local); DB.rev = rev; }
@@ -108,6 +117,91 @@ async function cargar() {
   else if (!DB.campos.length && local && local.campos.some(c => !c.demo)) { DB = local; DB.rev = 0; guardar(); }
   if (!DB.campos.length) DB = demo();
   setSync(servidor ? 'ok' : 'loc', servidor ? 'Sincronizado' : 'Guardado en este equipo');
+  document.body.classList.remove('bloq');
+}
+
+/* ================= inicio de sesión · Rodma Sistemas ================= */
+function pantallaLogin(op = {}) {
+  return new Promise(resolve => {
+    document.body.classList.add('bloq');
+    let el = $('#login'); if (!el) { el = document.createElement('div'); el.id = 'login'; el.className = 'login'; document.body.appendChild(el); }
+    const inicial = !!op.sinUsuarios;
+    const aviso = op.sinConexion ? 'No hay conexión con el servidor. Conectate a internet para ingresar.' : op.vencida ? 'Tu sesión venció. Ingresá de nuevo para seguir.' : '';
+    el.innerHTML = `
+    <div class="lg-fondo" aria-hidden="true"></div>
+    <main class="lg-col">
+      <div class="lg-marca"><svg><use href="#i-logo"/></svg><div><b>Pluvia</b><span>Registro de lluvias</span></div></div>
+      <form class="lg-form glass" id="lgForm" novalidate autocomplete="on">
+        <h1>${inicial ? 'Configuración inicial' : 'Ingresá a tu cuenta'}</h1>
+        <p class="lg-sub">${inicial ? 'Creá el usuario administrador con el código de activación de un solo uso.' : 'Acceso exclusivo para usuarios autorizados.'}</p>
+        ${aviso ? `<p class="lg-aviso">${esc(aviso)}</p>` : ''}
+        ${inicial ? `<div class="fld"><label class="eti" for="lgCod">Código de activación</label><input id="lgCod" class="in" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" maxlength="23"></div>` : ''}
+        <div class="fld"><label class="eti" for="lgUsr">Usuario</label><input id="lgUsr" class="in" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" value="${inicial ? 'rmaldonado' : esc(ls.get(LS_USR) || '')}"></div>
+        <div class="fld"><label class="eti" for="lgPass">Contraseña</label><div class="lg-pass"><input id="lgPass" class="in" type="password" autocomplete="${inicial ? 'new-password' : 'current-password'}" maxlength="128"><button type="button" class="ico" id="lgVer" aria-label="Mostrar contraseña" aria-pressed="false"><svg><use href="#i-ojo"/></svg></button></div></div>
+        ${inicial ? `<div class="fld"><label class="eti" for="lgPass2">Repetir contraseña</label><input id="lgPass2" class="in" type="password" autocomplete="new-password" maxlength="128"></div>` : ''}
+        <button type="button" class="lg-sw" id="lgRec" role="switch" aria-checked="true"><i></i><span>Mantener la sesión iniciada en este equipo</span></button>
+        <p class="lg-err" id="lgErr" role="alert"></p>
+        <button class="btn-p lg-btn" type="submit" id="lgBtn">${inicial ? 'Crear usuario e ingresar' : 'Ingresar'}</button>
+        <p class="lg-cookie">Usamos una única cookie necesaria para mantener tu sesión. No usamos cookies de seguimiento.</p>
+      </form>
+      <p class="lg-pie">Rodma Sistemas · Pluvia v${VERSION}</p>
+    </main>`;
+    el.hidden = false;
+    const err = t => { $('#lgErr').textContent = t || ''; };
+    const foco = $(inicial ? '#lgCod' : ($('#lgUsr').value ? '#lgPass' : '#lgUsr')); setTimeout(() => foco && foco.focus(), 50);
+    $('#lgVer').onclick = () => { const i = $('#lgPass'), v = i.type === 'password'; i.type = v ? 'text' : 'password'; $('#lgVer').setAttribute('aria-pressed', String(v)); $('#lgVer').setAttribute('aria-label', v ? 'Ocultar contraseña' : 'Mostrar contraseña'); $('#lgVer use').setAttribute('href', v ? '#i-ojo-no' : '#i-ojo'); };
+    $('#lgRec').onclick = () => { const b = $('#lgRec'); b.setAttribute('aria-checked', String(b.getAttribute('aria-checked') !== 'true')); };
+    el.querySelectorAll('input').forEach(i => i.addEventListener('input', () => err('')));
+    $('#lgForm').onsubmit = async e => {
+      e.preventDefault();
+      if (op.sinConexion) { location.reload(); return; }
+      const usuario = $('#lgUsr').value.trim().toLowerCase(), clave = $('#lgPass').value, recordar = $('#lgRec').getAttribute('aria-checked') === 'true';
+      if (!usuario) { err('Ingresá tu usuario'); $('#lgUsr').focus(); return; }
+      if (!clave) { err('Ingresá tu contraseña'); $('#lgPass').focus(); return; }
+      const cuerpo = { usuario, clave, recordar };
+      if (inicial) {
+        cuerpo.codigo = $('#lgCod').value.trim().toUpperCase();
+        if (!cuerpo.codigo) { err('Ingresá el código de activación'); $('#lgCod').focus(); return; }
+        if (clave.length < 8) { err('La contraseña debe tener al menos 8 caracteres'); return; }
+        if (clave !== $('#lgPass2').value) { err('Las contraseñas no coinciden'); $('#lgPass2').focus(); return; }
+      }
+      const b = $('#lgBtn'); b.disabled = true; b.textContent = 'Verificando…';
+      try {
+        const r = await api(inicial ? 'inicial' : 'login', cuerpo);
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok) {
+          USUARIO = j.usuario; ls.set(LS_USR, j.usuario);
+          if (recordar) ls.set(LS_OFF, String(Date.now() + 30 * 864e5)); else ls.del(LS_OFF);
+          el.hidden = true; el.innerHTML = ''; resolve(); return;
+        }
+        if (r.status === 429 || j.espera) err(`Demasiados intentos. Probá de nuevo en ${Math.max(1, Math.ceil((j.espera || 900) / 60))} min.`);
+        else if (j.error === 'codigo') err('El código de activación no es correcto');
+        else if (j.error === 'credenciales') err('Usuario o contraseña incorrectos');
+        else err(j.error || 'No se pudo ingresar. Probá de nuevo.');
+      } catch (x) { err('No hay conexión con el servidor'); }
+      b.disabled = false; b.textContent = inicial ? 'Crear usuario e ingresar' : 'Ingresar';
+    };
+    if (op.sinConexion) { $('#lgBtn').textContent = 'Reintentar'; el.querySelectorAll('.fld,.lg-sw').forEach(x => { x.hidden = true; }); }
+  });
+}
+async function cerrarSesion() {
+  if (!await confirmar('Cerrar sesión', 'Se cierra la sesión y se borra la copia de los datos de este equipo. Todo queda guardado en el servidor.', 'Cerrar sesión', false)) return;
+  if (servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; await subir(0); }
+  try { await api('salir', {}); } catch (e) { /* igual se limpia */ }
+  [LS_DATOS, LS_PEND, LS_OFF].forEach(k => ls.del(k));
+  location.replace(location.pathname);
+}
+async function cambiarClave() {
+  const actual = await pedirTexto('Cambiar contraseña', 'Contraseña actual', '', 'password'); if (actual === null) return;
+  const nueva = await pedirTexto('Cambiar contraseña', 'Contraseña nueva', '', 'password', 'Al menos 8 caracteres. Conviene que no se parezca al usuario.'); if (nueva === null) return;
+  if (nueva.length < 8) { toast('La contraseña nueva debe tener al menos 8 caracteres', 'err'); return; }
+  const rep = await pedirTexto('Cambiar contraseña', 'Repetir la contraseña nueva', '', 'password'); if (rep === null) return;
+  if (rep !== nueva) { toast('Las contraseñas no coinciden', 'err'); return; }
+  try {
+    const r = await api('cambiarClave', { actual, nueva }); const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok) toast('Contraseña cambiada', 'ok');
+    else toast(r.status === 429 ? 'Demasiados intentos. Probá en 15 min.' : (j.error || 'No se pudo cambiar la contraseña'), 'err');
+  } catch (e) { toast('No hay conexión con el servidor', 'err'); }
 }
 
 function guardar() {
@@ -129,7 +223,7 @@ async function subir(n) {
       DB = fusionar(norm(j.actual), DB); DB.rev = rev; regVer++; geoVer++;
       guardando = false; refrescar(); return subir(n + 1);
     }
-    if (r.status === 401) { ls.del(LS_CLAVE); setSync('err', 'Clave inválida: recargá la página'); }
+    if (r.status === 401) { guardando = false; setSync('err', 'Sesión vencida'); await pantallaLogin({ vencida: true }); return subir(0); }
     else if (r.ok && j && j.ok) { DB.rev = j.rev; ls.set(LS_DATOS, JSON.stringify(DB)); if (!pendiente && !tGuardarActivo()) ls.del(LS_PEND); setSync('ok', 'Sincronizado'); }
     else setSync('err', 'No se pudo guardar en el servidor');
   } catch (e) { setSync('err', 'Sin conexión · se reintentará'); }
@@ -1270,8 +1364,9 @@ const A = {
   herrno: () => { salirHerr(); refrescar(); },
   herrsalir: () => salirHerr(),
   importar: () => { cerrarPop(); $('#fArchivo').click(); },
-  exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>${servidor ? `<div class="op-g"><span class="eti">Acceso</span>${op('clave', '', protegida ? 'Cambiar la clave' : 'Proteger con clave', protegida ? 'los datos ya están protegidos' : 'hoy cualquiera con el link puede ver y cargar')}</div>` : ''}`),
-  clave: () => { cerrarPop(); definirClave(); },
+  exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>${servidor ? `<div class="op-g"><span class="eti">Sesión${USUARIO ? ' · ' + esc(USUARIO) : ''}</span>${op('pass', '', 'Cambiar contraseña', '')}${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>` : ''}`),
+  pass: () => { cerrarPop(); cambiarClave(); },
+  salir: () => { cerrarPop(); cerrarSesion(); },
   migrar: () => migrar(),
   csv: () => { cerrarPop(); exportarCSV(); },
   json: () => { cerrarPop(); descargar(`pluvia-respaldo-${hoy()}.json`, JSON.stringify(DB), 'application/json'); },
@@ -1398,47 +1493,32 @@ function cerrarV3() {
   const box = $('#v3d'); box.hidden = true; box.innerHTML = ''; document.body.classList.remove('en-3d');
 }
 
-/* ================= traslado desde GitHub Pages a pluvia.acopia.app ================= */
+/* ================= traslado desde GitHub Pages a pluvia.acopia.app =================
+   La versión de GitHub abre la web nueva; ahí se inicia sesión y los datos pasan de una ventana
+   a la otra con postMessage, solo entre esos dos orígenes. El servidor no acepta pedidos de otros sitios. */
 const DESTINO = 'https://pluvia.acopia.app/';
+const ORIGEN_DEST = new URL(DESTINO).origin;
+const ORIGEN_GH = ls.get('pluvia.origenGithub') || 'https://rmc4bral.github.io';
 const enGithub = () => location.hostname.endsWith('github.io') || ls.get('pluvia.forzarMigrar') === '1';
-async function migrar() {
-  const local = norm(JSON.parse(JSON.stringify(DB)));
-  const demoIds = new Set(local.campos.filter(c => c.demo).map(c => c.id));
-  const demoP = new Set(local.pluvios.filter(p => demoIds.has(p.campoId)).map(p => p.id));
-  local.campos = local.campos.filter(c => !demoIds.has(c.id)); local.pluvios = local.pluvios.filter(p => !demoP.has(p.id)); local.registros = local.registros.filter(r => !demoP.has(r.pluvioId));
-  if (!local.campos.length) { location.href = DESTINO; return; }
-  if (!await confirmar('Pasar tus datos a pluvia.acopia.app', `Se envían ${local.campos.length} campos, ${local.pluvios.length} pluviómetros y ${local.registros.length} registros. Si un campo ya existe allá con el mismo nombre, se unen en uno solo.`, 'Pasar mis datos', false)) return;
-  toast('Enviando tus datos…');
-  let clave = ls.get('pluvia.claveDestino') || '';
-  const hd = () => { const h = { 'Content-Type': 'application/json' }; if (clave) h['X-Clave'] = clave; return h; };
-  try {
-    for (let intento = 0; intento < 5; intento++) {
-      let r = await fetch(DESTINO + 'api.php?accion=leer', { headers: hd(), cache: 'no-store' });
-      if (r.status === 401) { const k = await pedirTexto('Clave de pluvia.acopia.app', 'Clave', '', 'password', 'La web nueva está protegida con clave.'); if (k === null) return; clave = k; continue; }
-      if (!r.ok) throw new Error('leer');
-      const j = await r.json(), remoto = j.vacio ? vacio() : norm(j);
-      remoto.rev = +j.rev || 0;
-      // un mismo campo importado en los dos lados se une: queda el de este equipo
-      remoto.campos.slice().forEach(rc => {
-        const lc = local.campos.find(c => c.id !== rc.id && c.nombre.toLowerCase() === rc.nombre.toLowerCase());
-        if (!lc) return;
-        remoto.pluvios.forEach(p => { if (p.campoId === rc.id) p.campoId = lc.id; });
-        remoto.campos = remoto.campos.filter(c => c !== rc); remoto.borrados.push(rc.id);
-      });
-      const out = fusionar(remoto, local); out.rev = remoto.rev;
-      r = await fetch(DESTINO + 'api.php?accion=guardar', { method: 'POST', headers: hd(), body: JSON.stringify(out) });
-      if (r.status === 409) continue;
-      if (r.status === 401) { clave = ''; continue; }
-      const k = await r.json().catch(() => null);
-      if (!r.ok || !k || !k.ok) throw new Error('guardar');
-      if (clave) ls.set('pluvia.claveDestino', clave);
-      ls.set('pluvia.migrado', String(Date.now()));
-      toast('Listo: tus datos ya están en pluvia.acopia.app. Abriendo…', 'ok');
-      setTimeout(() => { location.href = DESTINO; }, 1400);
-      return;
-    }
-    throw new Error('reintentos');
-  } catch (e) { toast('No se pudieron enviar los datos. Revisá la conexión e intentá de nuevo.', 'err'); }
+function sinDemo(db) {
+  const d = norm(JSON.parse(JSON.stringify(db)));
+  const ids = new Set(d.campos.filter(c => c.demo).map(c => c.id)), pids = new Set(d.pluvios.filter(p => ids.has(p.campoId)).map(p => p.id));
+  d.campos = d.campos.filter(c => !ids.has(c.id)); d.pluvios = d.pluvios.filter(p => !pids.has(p.id)); d.registros = d.registros.filter(r => !pids.has(r.pluvioId));
+  return d;
+}
+function migrar() {
+  const datos = sinDemo(DB);
+  if (!datos.campos.length) { location.href = DESTINO; return; }
+  const w = window.open(DESTINO + '#recibir', 'pluvia_destino');
+  if (!w) { toast('El navegador bloqueó la ventana nueva. Permití ventanas emergentes para este sitio.', 'err'); return; }
+  toast('Iniciá sesión en la ventana nueva para recibir tus datos');
+  const alMensaje = ev => {
+    if (ev.origin !== ORIGEN_DEST || ev.source !== w) return;
+    const d = ev.data || {};
+    if (d.tipo === 'pluvia-listo') w.postMessage({ tipo: 'pluvia-datos', datos }, ORIGEN_DEST);
+    if (d.tipo === 'pluvia-recibido') { window.removeEventListener('message', alMensaje); ls.set('pluvia.migrado', String(Date.now())); toast('Listo: tus datos ya están en pluvia.acopia.app', 'ok'); }
+  };
+  window.addEventListener('message', alMensaje);
 }
 function avisoGithub() {
   if (!enGithub()) return;
@@ -1450,24 +1530,33 @@ function avisoGithub() {
   $('.top-der').prepend(b);
   if (!ya) setTimeout(() => toast('Pluvia ahora está en pluvia.acopia.app. Tocá «Pasar mis datos» para llevar lo que cargaste.'), 1800);
 }
-
-/* ================= clave de acceso al servidor ================= */
-let protegida = false;
-async function estadoClave() { if (!servidor) return; try { const r = await fetch('api.php?accion=estado', { cache: 'no-store' }); const j = await r.json(); protegida = !!j.protegida; } catch (e) { /* sin dato */ } }
-async function definirClave() {
-  const n = await pedirTexto(protegida ? 'Cambiar la clave' : 'Proteger con clave', 'Clave nueva', '', 'password', 'Entre 6 y 64 caracteres. Se pide una vez en cada equipo.');
-  if (n === null) return;
-  if (n.length < 6) { toast('La clave debe tener al menos 6 caracteres', 'err'); return; }
-  const c = await pedirTexto('Repetí la clave', 'Clave nueva', '', 'password');
-  if (c === null) return;
-  if (c !== n) { toast('Las claves no coinciden', 'err'); return; }
-  try {
-    const r = await fetch('api.php?accion=clave', { method: 'POST', headers: hdr(), body: JSON.stringify({ nueva: n }) });
-    const j = await r.json().catch(() => null);
-    if (!r.ok || !j || !j.ok) throw new Error(j && j.error || 'clave');
-    ls.set(LS_CLAVE, n); protegida = true;
-    toast(protegida ? 'Clave guardada. Los demás equipos la van a pedir al abrir.' : 'Clave guardada', 'ok');
-  } catch (e) { toast(e.message && e.message !== 'clave' ? e.message : 'No se pudo guardar la clave', 'err'); }
+function unirEntrantes(ent) {
+  if (DB.campos.every(c => c.demo)) quitarDemo();
+  ent.campos.slice().forEach(ec => {
+    const bc = DB.campos.find(c => c.id !== ec.id && c.nombre.toLowerCase() === ec.nombre.toLowerCase());
+    if (!bc) return;
+    ent.pluvios.forEach(p => { if (p.campoId === ec.id) p.campoId = bc.id; });
+    ent.campos = ent.campos.filter(c => c !== ec);
+  });
+  const rev = DB.rev; DB = fusionar(DB, ent); DB.rev = rev; regVer++; geoVer++;
+}
+function recibirDeGithub() {
+  if (location.hash !== '#recibir') return;
+  seguro(() => history.replaceState(null, '', location.pathname));
+  if (!window.opener || !servidor || !USUARIO) return;
+  const alMensaje = async ev => {
+    if (ev.origin !== ORIGEN_GH || ev.source !== window.opener) return;
+    const d = ev.data || {}; if (d.tipo !== 'pluvia-datos') return;
+    window.removeEventListener('message', alMensaje);
+    const ent = sinDemo(d.datos || {});
+    if (!ent.campos.length) return;
+    if (!await confirmar('Recibir tus datos', `Llegan ${pl(ent.campos.length, 'campo', 'campos')}, ${pl(ent.pluvios.length, 'pluviómetro', 'pluviómetros')} y ${pl(ent.registros.length, 'registro', 'registros')} desde el link anterior. Los campos con el mismo nombre se unen en uno solo.`, 'Recibir', false)) return;
+    unirEntrantes(ent); guardar(); refrescar(); ajustar();
+    try { window.opener.postMessage({ tipo: 'pluvia-recibido' }, ORIGEN_GH); } catch (e) { /* ventana cerrada */ }
+    toast('Datos recibidos y guardados en el servidor', 'ok');
+  };
+  window.addEventListener('message', alMensaje);
+  window.opener.postMessage({ tipo: 'pluvia-listo' }, ORIGEN_GH);
 }
 
 /* ================= aviso de versión nueva ================= */
@@ -1524,7 +1613,7 @@ async function iniciar() {
   $('#verBtn span').textContent = 'v' + VERSION; $('#refBtn').dataset.tip = `Actualizar página · v${VERSION}`; $('#pieVer').textContent = 'Pluvia v' + VERSION;
   refrescar(); ajustar(); capaSatelite(); clima();
   setTimeout(() => buscarVersion(false), 2500);
-  avisoGithub(); estadoClave();
+  avisoGithub(); recibirDeGithub();
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
   window.__pluvia = { V3, VERSION, buscarVersion, DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
 }

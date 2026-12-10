@@ -90,36 +90,36 @@ a{color:var(--acc);text-decoration:none}
 @keyframes brillo{50%{box-shadow:0 0 0 5px rgba(76,180,255,.22)}}
 
 /* ---------- franja de clima ---------- */
-.clima{flex:none;display:flex;align-items:stretch;min-height:116px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none}
+.clima{flex:none;display:flex;align-items:stretch;min-height:0;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none}
 .clima::-webkit-scrollbar{display:none}
-.clima>div{display:flex;align-items:center;gap:14px;padding:14px 20px;flex:none;scroll-snap-align:start}
+.clima>div{display:flex;align-items:center;gap:12px;padding:8px 16px;flex:none;scroll-snap-align:start}
 .clima>div+div{border-left:1px solid var(--line)}
 .c-cargando{color:var(--mut)}
 .wx{width:30px;height:30px}
-.c-loc{flex-direction:column;align-items:flex-start!important;justify-content:center;gap:6px!important}
+.c-loc{flex-direction:column;align-items:flex-start!important;justify-content:center;gap:4px!important}
 .c-lugar{display:flex;align-items:center;gap:8px;text-align:left;border-radius:var(--r);padding:4px 6px;margin:-4px -6px}
 .c-lugar:hover{background:var(--hov)}
 .c-lugar>svg:first-child{color:var(--acc)}
 .c-lugar b{display:block;font-weight:500;font-size:var(--f2);max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .c-lugar small{display:block;color:var(--mut);font-size:var(--f1);white-space:nowrap}
 .c-acc{display:flex;gap:2px;margin-left:-8px}
-.c-now .wx{width:54px;height:54px}
-.c-temp{font-size:var(--f5);font-weight:200;line-height:1;letter-spacing:-.04em}
+.c-now .wx{width:34px;height:34px}
+.c-temp{font-size:34px;font-weight:200;line-height:1;letter-spacing:-.04em}
 .c-desc b{display:block;font-weight:500;font-size:var(--f2);white-space:nowrap}
 .c-desc small{display:block;color:var(--mut);font-size:var(--f1);white-space:nowrap}
-.c-det{display:grid!important;grid-template-columns:auto auto;gap:5px 16px;align-content:center}
+.c-det{display:grid!important;grid-template-columns:auto auto auto auto;gap:4px 12px;align-content:center}
 .c-det span{display:flex;align-items:center;gap:7px;color:var(--mut);font-size:var(--f1)}
 .c-det span svg{width:14px;height:14px;color:var(--acc)}
 .c-det b{font-weight:500;font-size:var(--f1);white-space:nowrap}
-.c-hrs,.c-sem{gap:2px!important;padding:10px 12px!important}
+.c-sem{gap:2px!important;padding:4px 10px!important}
 .c-sem{flex:1 0 auto!important;justify-content:space-between}
-.h,.d{display:flex;flex-direction:column;align-items:center;gap:3px;width:50px;padding:6px 0;border-radius:var(--r);font-size:var(--f1);color:var(--mut)}
-.d{width:56px}
-.h.ah,.d.ah{background:rgba(255,255,255,.06);color:var(--ink)}
-.h b,.d b{color:var(--ink);font-weight:500;font-size:var(--f2)}
-.d small{color:var(--mut);font-size:var(--f1);margin-top:-3px}
-.h em,.d em{font-style:normal;color:var(--acc);height:15px;font-size:var(--f1)}
-.h .wx,.d .wx{width:26px;height:26px}
+.d{display:flex;flex-direction:column;align-items:center;gap:1px;width:58px;padding:4px 0;border-radius:var(--r);font-size:var(--f1);color:var(--mut)}
+.d.ah{background:rgba(255,255,255,.06);color:var(--ink)}
+.d b{color:var(--ink);font-weight:500;font-size:var(--f2);line-height:18px;white-space:nowrap}
+.d>span{line-height:14px}
+.d b small{color:var(--mut);font-weight:400;font-size:var(--f1)}
+.d em{font-style:normal;color:var(--acc);height:14px;line-height:14px;font-size:11px}
+.d .wx{width:22px;height:22px}
 .c-err{color:var(--mut);gap:10px!important}
 
 /* ---------- mapa ---------- */
@@ -225,6 +225,9 @@ body.con-ficha .leaflet-bottom.leaflet-right{right:354px}
 .v3d-estado{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;color:var(--mut);pointer-events:none;text-align:center;padding:20px}
 .v3d-estado svg{width:34px;height:34px;color:var(--acc);animation:pul 1.4s ease-in-out infinite}
 body.en-3d #mapaWrap>.ov{display:none!important}
+.v3d.v3d-max{position:fixed;z-index:3000}
+.v3d:fullscreen{width:100vw;height:100vh}
+body.v3-max{overflow:hidden}
 @media (max-width:760px){.v3d-panel{width:auto;right:62px;padding:12px}.v3d-panel .chips button{padding:0 9px}}
 
 /* ---------- ficha desplegable del pluviómetro ---------- */
@@ -370,8 +373,7 @@ body.en-3d #mapaWrap>.ov{display:none!important}
   .top{height:52px}
   .marca small,.btn-t span,.ver,.nueva i{display:none}
   .sync span{display:none}
-  .clima{min-height:108px}
-  .clima>div{padding:12px 14px}
+  .clima>div{padding:8px 12px}
   #mapaWrap{flex:none;height:68dvh;min-height:400px}
   .ov-tl{top:8px;left:8px;max-width:calc(100% - 64px);flex-wrap:wrap}
   .ov-tl .sep{display:none}

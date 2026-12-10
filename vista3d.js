@@ -179,7 +179,7 @@ function construir(st) {
   st.textura.anisotropy = r.capabilities.getMaxAnisotropy();
   const suelo = new THREE.Mesh(st.geo, new THREE.MeshStandardMaterial({ map: st.textura, roughness: .94, metalness: 0 }));
   suelo.castShadow = suelo.receiveShadow = true; esc.add(suelo);
-  st.lados = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0x2b333d, roughness: 1, side: THREE.DoubleSide }));
+  st.lados = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: 0x0d1014, roughness: 1, side: THREE.DoubleSide }));
   st.lados.castShadow = true; esc.add(st.lados);
   st.piso = new THREE.Mesh(new THREE.PlaneGeometry(W * 4, D * 4 + W * 2), new THREE.ShadowMaterial({ opacity: .32 }));
   st.piso.rotation.x = -Math.PI / 2; st.piso.receiveShadow = true; esc.add(st.piso);

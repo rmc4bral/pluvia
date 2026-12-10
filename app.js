@@ -1,9 +1,9 @@
-/* Pluvia v1.15 · Registro de lluvias por pluviómetro
+/* Pluvia v1.16 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.15';
+const VERSION = '1.16';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -48,6 +48,7 @@ const S = {
 let geoVer = 0, regVer = 0;
 
 function vacio() { return { version: 1, rev: 0, config: { radio: 3000 }, campos: [], pluvios: [], registros: [], borrados: [] }; }
+const limpiarNombre = n => String(n || '').replace(/\.(kml|kmz)$/i, '').replace(/\s+/g, ' ').trim() || 'Campo';
 const radioOk = v => (isFinite(v) && v >= 200 && v <= 30000) ? Math.round(+v) : null;
 function norm(j) {
   const d = vacio();
@@ -57,7 +58,7 @@ function norm(j) {
   d.rev = +j.rev || 0;
   d.config = { radio: radioOk(+(j.config && j.config.radio)) || 3000 };
   d.campos = arr(j.campos).filter(c => c && c.id).map(c => ({
-    id: String(c.id), nombre: String(c.nombre || 'Campo'), demo: !!c.demo,
+    id: String(c.id), nombre: limpiarNombre(c.nombre), demo: !!c.demo,
     perimetro: arr(c.perimetro).map(anillo).filter(r => r.length >= 4),
     lineas: arr(c.lineas).map(anillo).filter(r => r.length >= 2),
     lotes: arr(c.lotes).map(l => ({ id: String(l && l.id || uid()), nombre: String(l && l.nombre || ''), ring: anillo(l && l.ring) })).filter(l => l.ring.length >= 4)
@@ -646,8 +647,8 @@ function renderOverlays() {
   let btn;
   if (esTodos()) {
     const lotes = cs.reduce((n, x) => n + x.lotes.length, 0), ha = cs.reduce((n, x) => n + haLotes(x), 0), np = cs.reduce((n, x) => n + pluvs(x).length, 0);
-    btn = `<button class="campo-btn" data-act="campos"><span><b>Todos los campos</b><small>${cs.length} campos · ${lotes} lotes · ${fha(ha)} ha · ${np} pluviómetros</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
-  } else if (c) btn = `<button class="campo-btn" data-act="campos"><span><b>${esc(c.nombre)}</b><small>${c.lotes.length} lotes · ${fha(haLotes(c))} ha · ${pluvs(c).length} pluviómetros</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
+    btn = `<button class="campo-btn" data-act="campos"><span><b>Todos los campos</b><small>${fha(ha)} ha</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
+  } else if (c) btn = `<button class="campo-btn" data-act="campos"><span><b>${esc(c.nombre)}</b><small>${fha(haLotes(c))} ha</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
   $('#ovCampo').innerHTML = btn ? `${btn}<span class="sep"></span>${htmlNav()}` : `<button class="campo-btn" data-act="importar"><span><b>Sin campos</b><small>Importá un KML</small></span></button>`;
   const ag = S.tool === 'agregar';
   $('#ovHerr').innerHTML = `<button class="btn-t prim${ag ? ' act' : ''}" data-act="nuevo" data-tip="${ag ? 'Cancelar: tocá el mapa para ubicarlo' : 'Agregar pluviómetro'}" aria-label="Agregar pluviómetro"><svg><use href="#i-${ag ? 'x' : 'plus'}"/></svg></button><button class="btn-t" data-act="capas" data-tip="Capas y radio" aria-label="Capas"><svg><use href="#i-layers"/></svg></button><button class="btn-t" data-act="ubic" data-tip="Mi ubicación" aria-label="Mi ubicación"><svg><use href="#i-loc"/></svg></button><button class="btn-t" data-act="v3d" data-tip="Relieve 3D" aria-label="Relieve 3D"><svg><use href="#i-cubo"/></svg></button><button class="btn-t${S.edit ? ' on' : ''}" data-act="editar" data-tip="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}" aria-pressed="${S.edit}" aria-label="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}"><svg><use href="#i-${S.edit ? 'check' : 'edit'}"/></svg></button>`;
@@ -951,11 +952,11 @@ async function clima() {
   if (CL.cargando) return; CL.cargando = true;
   try {
     const pos = await posClima();
-    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(4)}&longitude=${pos.lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,is_day&hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=7&wind_speed_unit=kmh`;
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(4)}&longitude=${pos.lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=10&wind_speed_unit=kmh`;
     const r = await fetch(u, { cache: 'no-store' });
     if (!r.ok) throw new Error('clima');
     const j = await r.json();
-    if (!j.current || !j.daily || !j.hourly) throw new Error('clima');
+    if (!j.current || !j.daily) throw new Error('clima');
     CL.dato = j; CL.ts = Date.now();
     const mismo = CL.pos && Math.abs(CL.pos.lat - pos.lat) < .02 && Math.abs(CL.pos.lng - pos.lng) < .02;
     CL.pos = pos;
@@ -977,15 +978,12 @@ async function nombreLugar(pos) {
 }
 function pintarClima() {
   const d = CL.dato; if (!d) return;
-  const cu = d.current, dl = d.daily, hr = d.hourly;
-  let i0 = hr.time.findIndex(t => t >= cu.time.slice(0, 13) + ':00'); if (i0 < 0) i0 = 0;
-  const horas = []; for (let i = i0; i < Math.min(hr.time.length, i0 + 12); i++) horas.push(i);
+  const cu = d.current, dl = d.daily;
   $('#clima').innerHTML = `
   <div class="c-loc"><button class="c-lugar" data-act="climaloc" aria-label="Elegir ubicación del clima"><svg><use href="#i-pin"/></svg><span><b id="cLugar">${esc(CL.lugar)}</b><small id="cAct"></small></span><svg class="chd"><use href="#i-chd"/></svg></button></div>
-  <div class="c-now">${icoWx(cu.weather_code, cu.is_day).replace('class="wx"', 'class="wx" style="width:54px;height:54px"')}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small>Máx ${Math.round(dl.temperature_2m_max[0])}° · Mín ${Math.round(dl.temperature_2m_min[0])}°</small><small>Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
+  <div class="c-now">${icoWx(cu.weather_code, cu.is_day)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Máx ${Math.round(dl.temperature_2m_max[0])}° · Mín ${Math.round(dl.temperature_2m_min[0])}° · Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
   <div class="c-det"><span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-wind"/></svg>Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h ${rumbo(cu.wind_direction_10m)}</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
-  <div class="c-hrs">${horas.map((i, k) => `<div class="h${k === 0 ? ' ah' : ''}"><span>${k === 0 ? 'Ahora' : hr.time[i].slice(11, 13) + ' h'}</span>${icoWx(hr.weather_code[i], hr.is_day[i])}<b class="num">${Math.round(hr.temperature_2m[i])}°</b><em class="num">${hr.precipitation_probability[i] >= 10 ? hr.precipitation_probability[i] + '%' : ''}</em></div>`).join('')}</div>
-  <div class="c-sem">${dl.time.map((t, i) => `<div class="d${i === 0 ? ' ah' : ''}"><span>${i === 0 ? 'Hoy' : cap(D3[parse(t).getDay()])}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}°</b><small class="num">${Math.round(dl.temperature_2m_min[i])}°</small><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`).join('')}</div>`;
+  <div class="c-sem">${dl.time.map((t, i) => { const f = parse(t); return `<div class="d${i === 0 ? ' ah' : ''}" title="${esc(cap(txFecha(t)))}: ${esc(wx(dl.weather_code[i])[0])}"><span>${i === 0 ? 'Hoy' : `${cap(D3[f.getDay()])} ${f.getDate()}`}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}° <small>${Math.round(dl.temperature_2m_min[i])}°</small></b><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`; }).join('')}</div>`;
   tickClima();
 }
 function tickClima() {
@@ -1006,7 +1004,7 @@ function leerKML(txt, archivo) {
   const T = (el, n) => Array.from(el.getElementsByTagNameNS('*', n));
   const hijo = (el, n) => Array.from(el.children).find(e => e.localName === n);
   const doc = T(x, 'Document')[0];
-  const nombre = ((doc && hijo(doc, 'name')?.textContent) || '').trim() || archivo.replace(/\.(kml|kmz)$/i, '');
+  const nombre = limpiarNombre(((doc && hijo(doc, 'name')?.textContent) || '').trim() || archivo);
   let lotes = [];
   const pts = [], lineas = [];
   const dentroDe = (el, n) => { for (let e = el.parentElement; e; e = e.parentElement) if (e.localName === n) return true; return false; };
@@ -1121,7 +1119,7 @@ document.addEventListener('pointerdown', e => {
 }, true);
 window.addEventListener('resize', () => { posPop(); });
 document.addEventListener('scroll', posPop, true);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (V3.abierta && $('#pop').hidden) { cerrarV3(); return; } if (!$('#pop').hidden) cerrarPop(); else if (S.tool) salirHerr(); else if (S.sel) cerrarFicha(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (V3.abierta && $('#pop').hidden) { if ($('#v3d').classList.contains('v3d-max')) { maxV3(); return; } if (!document.fullscreenElement) cerrarV3(); return; } if (!$('#pop').hidden) cerrarPop(); else if (S.tool) salirHerr(); else if (S.sel) cerrarFicha(); } });
 
 function abrirCal(anchor, o) {
   CAL = { ...o, vista: parse(o.valor || o.desde || hoy()), ini: null, anchor };
@@ -1200,9 +1198,9 @@ const A = {
   },
   calmes: b => { if (!CAL) return; CAL.vista = new Date(CAL.vista.getFullYear(), CAL.vista.getMonth() + +b.dataset.v, 1); pintarCal(); },
   campos: b => {
-    const lista = DB.campos.map(c => op('campo', c.id, esc(c.nombre), `${c.lotes.length} lotes · ${fha(haLotes(c))} ha · ${pluvs(c).length} pluviómetros${c.demo ? ' · ejemplo' : ''}`, !esTodos() && c.id === S.campoId,
+    const lista = DB.campos.map(c => op('campo', c.id, esc(c.nombre), `${fha(haLotes(c))} ha`, !esTodos() && c.id === S.campoId,
       S.edit ? `<button class="ico sm" data-act="cren" data-v="${esc(c.id)}" aria-label="Renombrar"><svg><use href="#i-edit"/></svg></button><button class="ico sm" data-act="cdel" data-v="${esc(c.id)}" aria-label="Eliminar campo"><svg><use href="#i-trash"/></svg></button>` : '')).join('');
-    const todos = DB.campos.length > 1 ? op('campo', TODOS, 'Todos los campos', `${DB.campos.length} campos en un solo mapa`, esTodos()) : '';
+    const todos = DB.campos.length > 1 ? op('campo', TODOS, 'Todos los campos', `${fha(DB.campos.reduce((n, c) => n + haLotes(c), 0))} ha`, esTodos()) : '';
     abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${todos}${lista}</div><div class="pie-pop"><button class="lnk" data-act="importar">Importar otro campo (KML o KMZ)</button></div>`);
   },
   campo: b => { S.campoId = b.dataset.v; S.sel = null; S.serie = 'campo'; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); if (S.climaFuente !== 'gps') clima(); },
@@ -1281,6 +1279,7 @@ const A = {
   climaref: () => { cerrarPop(); clima(); },
   v3d: () => abrirV3(),
   v3cerrar: () => cerrarV3(),
+  v3max: () => maxV3(),
   v3inicio: () => { if (window.Vista3D) window.Vista3D.vistaInicial(); },
   v3exag: b => { V3.exag = +b.dataset.v; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); if (window.Vista3D && window.Vista3D.abierta()) infoV3(window.Vista3D.exageracion(V3.exag)); },
   v3base: b => { S.base = b.dataset.v; guardarUI(); aplicarBase(); b.parentElement.querySelectorAll('[data-act=v3base]').forEach(x => x.classList.toggle('on', x === b)); if (window.Vista3D) window.Vista3D.textura(S.base === 'color' ? 'color' : 'mono', V3.lluvia); },
@@ -1352,7 +1351,7 @@ function htmlV3() {
     <div class="fld"><span class="eti">Exageración del relieve</span><div class="chips">${[10, 25, 50, 100].map(x => ch('v3exag', x, '×' + x, V3.exag === x)).join('')}</div></div>
     <div class="fld"><span class="eti">Superficie</span><div class="chips">${ch('v3base', 'mono', 'Monocromo', S.base !== 'color')}${ch('v3base', 'color', 'Color', S.base === 'color')}${ch('v3lluvia', '', 'Lluvia', V3.lluvia)}</div></div>
   </div>
-  <div class="v3d-acc"><button class="btn-t tip-b" data-act="v3inicio" data-tip="Vista inicial" aria-label="Vista inicial"><svg><use href="#i-ref"/></svg></button><button class="btn-t tip-b" data-act="v3cerrar" data-tip="Volver al mapa" aria-label="Volver al mapa"><svg><use href="#i-x"/></svg></button></div>
+  <div class="v3d-acc"><button class="btn-t tip-b" id="v3max" data-act="v3max" data-tip="Maximizar" aria-label="Maximizar"><svg><use href="#i-max"/></svg></button><button class="btn-t tip-b" data-act="v3inicio" data-tip="Vista inicial" aria-label="Vista inicial"><svg><use href="#i-ref"/></svg></button><button class="btn-t tip-b" data-act="v3cerrar" data-tip="Volver al mapa" aria-label="Volver al mapa"><svg><use href="#i-x"/></svg></button></div>
   <div class="v3d-info glass" id="v3dInfo"><span class="v3d-gira">Arrastrá para girar · rueda o pellizco para acercar</span></div>
   <div class="v3d-estado" id="v3dEstado"><svg><use href="#i-cubo"/></svg><span>Preparando la vista 3D…</span></div>`;
 }
@@ -1377,7 +1376,22 @@ async function abrirV3() {
     est('No se pudo armar la vista 3D. Revisá la conexión e intentá de nuevo.');
   }
 }
+function estadoMax() {
+  const box = $('#v3d'), b = $('#v3max'), on = document.fullscreenElement === box || box.classList.contains('v3d-max');
+  if (b) { b.dataset.tip = on ? 'Salir de pantalla completa' : 'Maximizar'; b.setAttribute('aria-label', b.dataset.tip); b.firstElementChild.firstElementChild.setAttribute('href', on ? '#i-min' : '#i-max'); }
+}
+function maxV3() {
+  const box = $('#v3d');
+  if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return; }
+  if (box.classList.contains('v3d-max')) { box.classList.remove('v3d-max'); document.body.classList.remove('v3-max'); estadoMax(); return; }
+  const usarVentana = () => { box.classList.add('v3d-max'); document.body.classList.add('v3-max'); estadoMax(); };
+  if (box.requestFullscreen) box.requestFullscreen({ navigationUI: 'hide' }).then(estadoMax).catch(usarVentana);
+  else usarVentana();
+}
+document.addEventListener('fullscreenchange', estadoMax);
 function cerrarV3() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  $('#v3d').classList.remove('v3d-max'); document.body.classList.remove('v3-max');
   V3.abierta = false; if (window.Vista3D) window.Vista3D.cerrar();
   const box = $('#v3d'); box.hidden = true; box.innerHTML = ''; document.body.classList.remove('en-3d');
 }

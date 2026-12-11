@@ -1,9 +1,9 @@
-/* Pluvia v1.22 · Registro de lluvias por pluviómetro
+/* Pluvia v1.23 · Registro de lluvias por pluviómetro
    Mapa satelital (Leaflet + Esri), áreas de influencia por polígonos de Thiessen recortados por lote (Turf),
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.22';
+const VERSION = '1.23';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1077,7 +1077,7 @@ async function clima() {
   if (CL.cargando) return; CL.cargando = true;
   try {
     const pos = await posClima();
-    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(4)}&longitude=${pos.lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=10&wind_speed_unit=kmh`;
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(4)}&longitude=${pos.lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=10&wind_speed_unit=kmh`;
     const r = await fetch(u, { cache: 'no-store' });
     if (!r.ok) throw new Error('clima');
     const j = await r.json();
@@ -1105,12 +1105,61 @@ function pintarClima() {
   const d = CL.dato; if (!d) return;
   const cu = d.current, dl = d.daily;
   $('#clima').innerHTML = `
-  <div class="c-loc"><div class="c-lugar"><svg><use href="#i-pin"/></svg><span><b id="cLugar">${esc(CL.lugar)}</b><small id="cAct"></small></span></div></div>
+  <div class="c-loc"><div class="c-lugar"><svg><use href="#i-pin"/></svg><span><b id="cLugar">${esc(CL.lugar)}</b><small id="cAct"></small></span></div><div class="c-yo" id="cYo">${htmlYo()}</div></div>
   <div class="c-now">${icoWx(cu.weather_code, cu.is_day)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Máx ${Math.round(dl.temperature_2m_max[0])}° · Mín ${Math.round(dl.temperature_2m_min[0])}° · Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
-  <div class="c-det"><span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-wind"/></svg>Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h ${rumbo(cu.wind_direction_10m)}</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
+  <div class="c-viento">${brujula(cu.wind_direction_10m)}<div><span class="eti">Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h <em>${rumboLargo(cu.wind_direction_10m)}</em></b><small class="num">Ráfagas ${Math.round(cu.wind_gusts_10m ?? cu.wind_speed_10m)} km/h</small></div></div>
+  <div class="c-det"><span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
   <div class="c-sem">${dl.time.map((t, i) => { const f = parse(t); return `<div class="d${i === 0 ? ' ah' : ''}" title="${esc(cap(txFecha(t)))}: ${esc(wx(dl.weather_code[i])[0])}"><span>${i === 0 ? 'Hoy' : `${cap(D3[f.getDay()])} ${f.getDate()}`}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}° <small>${Math.round(dl.temperature_2m_min[i])}°</small></b><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`; }).join('')}</div>`;
   tickClima();
 }
+const RUMBOS = ['norte', 'noreste', 'este', 'sudeste', 'sur', 'sudoeste', 'oeste', 'noroeste'];
+const rumboLargo = g => `del ${RUMBOS[Math.round((((g % 360) + 360) % 360) / 45) % 8]}`;
+/* brújula: la aguja apunta hacia donde sopla; la cola queda del lado de donde viene */
+function brujula(g) {
+  const d = ((+g || 0) % 360 + 360) % 360;
+  const marcas = Array.from({ length: 24 }, (_, i) => { const a = i * 15 * Math.PI / 180, r1 = i % 6 ? 24.5 : 22.5; return `<line x1="${(30 + r1 * Math.sin(a)).toFixed(1)}" y1="${(30 - r1 * Math.cos(a)).toFixed(1)}" x2="${(30 + 27 * Math.sin(a)).toFixed(1)}" y2="${(30 - 27 * Math.cos(a)).toFixed(1)}"/>`; }).join('');
+  return `<svg class="brujula" viewBox="0 0 60 60" role="img" aria-label="Viento ${rumboLargo(d)}, ${Math.round(d)} grados"><circle cx="30" cy="30" r="28" class="b-aro"/><g class="b-marcas">${marcas}</g><text x="30" y="14.5" class="b-n">N</text><g transform="rotate(${(d + 180) % 360} 30 30)"><path d="M30 8l6 13h-12z" class="b-punta"/><rect x="28.6" y="19" width="2.8" height="24" rx="1.4" class="b-eje"/><circle cx="30" cy="45" r="3.2" class="b-cola"/></g><circle cx="30" cy="30" r="2.2" class="b-centro"/></svg>`;
+}
+/* ubicación del equipo: ciudad, y lote o distancia al campo */
+const YO = { pos: null, lugar: '', estado: 'nada' };
+function htmlYo() {
+  if (YO.estado === 'ok' && YO.pos) {
+    const cs = DB.campos, pt = { lat: YO.pos.lat, lng: YO.pos.lng };
+    let det = '';
+    for (const c of cs) { const l = loteDe(c, pt); if (l) { det = `en el lote ${l.nombre} de ${c.nombre}`; break; } }
+    if (!det && cs.length) {
+      let mejor = null, dm = Infinity;
+      cs.forEach(c => { const k = centro(c), x = distM([pt.lng, pt.lat], [k.lng, k.lat]); if (x < dm) { dm = x; mejor = c; } });
+      det = `a ${dm < 1000 ? nf0.format(dm) + ' m' : nf1.format(Math.round(dm / 100) / 10) + ' km'} de ${mejor.nombre}`;
+    }
+    return `<svg><use href="#i-loc"/></svg><span><b>${esc(YO.lugar || 'Tu ubicación')}</b><small>${esc(det)}</small></span>`;
+  }
+  if (YO.estado === 'buscando') return `<svg><use href="#i-loc"/></svg><span><small>Buscando tu ubicación…</small></span>`;
+  if (YO.estado === 'denegado') return `<svg><use href="#i-loc"/></svg><span><small>Ubicación bloqueada en el navegador</small></span>`;
+  return `<button type="button" class="c-yo-btn" data-act="yoActivar"><svg><use href="#i-loc"/></svg>Usar la ubicación de este equipo</button>`;
+}
+function pintarYo() { const el = $('#cYo'); if (el) el.innerHTML = htmlYo(); }
+function buscarYo() {
+  if (!navigator.geolocation) return;
+  YO.estado = YO.pos ? 'ok' : 'buscando'; pintarYo();
+  navigator.geolocation.getCurrentPosition(async p => {
+    const nueva = { lat: p.coords.latitude, lng: p.coords.longitude };
+    const movio = !YO.pos || distM([YO.pos.lng, YO.pos.lat], [nueva.lng, nueva.lat]) > 500;
+    YO.pos = nueva; YO.estado = 'ok'; S.geo = nueva; pintarYo();
+    if (movio || !YO.lugar) {
+      try {
+        const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${nueva.lat}&longitude=${nueva.lng}&localityLanguage=es`);
+        const j = await r.json(); YO.lugar = [j.city || j.locality, j.principalSubdivision].filter(Boolean).join(', ');
+      } catch (e) { YO.lugar = `${nf1.format(Math.round(nueva.lat * 1e4) / 1e4)}, ${nf1.format(Math.round(nueva.lng * 1e4) / 1e4)}`; }
+      pintarYo();
+    }
+  }, err => { YO.estado = err && err.code === 1 ? 'denegado' : (YO.pos ? 'ok' : 'nada'); pintarYo(); }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 10 * 60e3 });
+}
+async function iniciarYo() {
+  if (!navigator.geolocation) return;
+  try { const pm = await navigator.permissions.query({ name: 'geolocation' }); if (pm.state === 'granted') buscarYo(); else if (pm.state === 'denied') { YO.estado = 'denegado'; pintarYo(); } } catch (e) { /* sin consulta de permisos: se espera el botón */ }
+}
+setInterval(() => { if (YO.estado === 'ok') buscarYo(); }, CADA);
 function tickClima() {
   const el = $('#cAct'); if (!el || !CL.ts) return;
   const min = Math.floor((Date.now() - CL.ts) / 60e3), rest = Math.max(0, Math.ceil((CL.ts + CADA - Date.now()) / 60e3));
@@ -1417,6 +1466,7 @@ const A = {
   json: () => { cerrarPop(); descargar(`pluvia-respaldo-${hoy()}.json`, JSON.stringify(DB), 'application/json'); },
   quitardemo: async () => { if (!await confirmar('Quitar el ejemplo', 'Se borra el campo de ejemplo y sus lluvias simuladas.', 'Quitar')) return; quitarDemo(); S.campoId = DB.campos[0]?.id || null; S.sel = null; guardar(); refrescar(); },
   climaref: () => { cerrarPop(); clima(); },
+  yoActivar: () => buscarYo(),
   v3d: () => abrirV3(),
   v3cerrar: () => cerrarV3(),
   v3max: () => maxV3(),
@@ -1656,7 +1706,7 @@ async function iniciar() {
   $('#verBtn span').textContent = 'v' + VERSION; $('#refBtn').dataset.tip = `Actualizar página · v${VERSION}`; $('#pieVer').textContent = 'Pluvia v' + VERSION;
   refrescar(); ajustar(); capaSatelite(); clima();
   setTimeout(() => buscarVersion(false), 2500);
-  avisoGithub(); recibirDeGithub(); botonUsuario();
+  avisoGithub(); recibirDeGithub(); botonUsuario(); iniciarYo();
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
   window.__pluvia = { V3, VERSION, buscarVersion, DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
 }

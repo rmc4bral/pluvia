@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.34 · rodma.dev
+ * Pluvia v1.35 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -189,12 +189,48 @@ if ($accion === 'cambiarClave' && $metodo === 'POST') {
     salir(404, ['error' => 'Usuario inexistente']);
 }
 
+/* ---------- perfil propio: nombre, apellido, email, teléfono y usuario ---------- */
+function datos_perfil(array $x): array {
+    return ['usuario' => $x['u'], 'rol' => $x['rol'] ?? 'operario', 'nombre' => $x['nombre'] ?? '', 'apellido' => $x['apellido'] ?? '',
+        'email' => $x['email'] ?? '', 'telefono' => $x['telefono'] ?? '', 'creado' => $x['creado'] ?? null];
+}
+if ($accion === 'perfil' && $metodo === 'GET') {
+    foreach (usuarios() as $x) if ($x['u'] === $usuario) salir(200, datos_perfil($x));
+    salir(404, ['error' => 'Usuario inexistente']);
+}
+if ($accion === 'guardarPerfil' && $metodo === 'POST') {
+    $j = cuerpo();
+    $txt = fn($k, $max) => trim(preg_replace('/[\x00-\x1F\x7F<>]/u', '', mb_substr((string)($j[$k] ?? ''), 0, $max)));
+    $nombre = $txt('nombre', 60); $apellido = $txt('apellido', 60); $email = $txt('email', 120); $tel = $txt('telefono', 30);
+    $nuevo = strtolower(trim((string)($j['usuario'] ?? $usuario)));
+    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) salir(400, ['error' => 'El email no es válido', 'campo' => 'email']);
+    if ($tel !== '' && !preg_match('/^\+?[0-9 ()\-]{6,25}$/', $tel)) salir(400, ['error' => 'El teléfono solo puede tener números, espacios, guiones y +', 'campo' => 'telefono']);
+    if (!nombre_ok($nuevo)) salir(400, ['error' => 'El usuario debe tener de 3 a 32 letras minúsculas, números, puntos o guiones', 'campo' => 'usuario']);
+    $lista = usuarios();
+    $i = null;
+    foreach ($lista as $k => $x) { if ($x['u'] === $usuario) $i = $k; elseif ($x['u'] === $nuevo) salir(409, ['error' => 'Ese usuario ya existe', 'campo' => 'usuario']); }
+    if ($i === null) salir(404, ['error' => 'Usuario inexistente']);
+    if ($nuevo !== $usuario) {
+        $espera = bloqueado();
+        if ($espera) salir(429, ['error' => 'bloqueado', 'espera' => $espera]);
+        if (!password_verify((string)($j['clave'] ?? ''), $lista[$i]['h'])) { usleep(600000); fallo(); salir(401, ['error' => 'Para cambiar el usuario, escribí tu contraseña actual', 'campo' => 'actual']); }
+        exito();
+    }
+    $lista[$i] = array_merge($lista[$i], ['u' => $nuevo, 'nombre' => $nombre, 'apellido' => $apellido, 'email' => $email, 'telefono' => $tel, 'editado' => date('c')]);
+    guardar_json(USUARIOS, ['usuarios' => $lista]);
+    if ($nuevo !== $usuario) {
+        $_SESSION['usuario'] = $nuevo; session_regenerate_id(true); $usuario = $nuevo;
+        if (!empty($_SESSION['recordar'])) setcookie(session_name(), session_id(), ['expires' => time() + RECORDAR, 'path' => '/', 'secure' => https(), 'httponly' => true, 'samesite' => 'Strict']);
+    }
+    salir(200, ['ok' => true] + datos_perfil($lista[$i]));
+}
+
 /* ---------- administración de usuarios (solo administradores) ---------- */
 if (in_array($accion, ['usuarios', 'crearUsuario', 'borrarUsuario'], true)) {
     if (rol_de($usuario) !== 'admin') salir(403, ['error' => 'Solo un administrador puede gestionar usuarios']);
     $lista = usuarios();
     if ($accion === 'usuarios' && $metodo === 'GET') {
-        salir(200, ['usuarios' => array_map(fn($x) => ['usuario' => $x['u'], 'rol' => $x['rol'] ?? 'operario', 'creado' => $x['creado'] ?? null], $lista)]);
+        salir(200, ['usuarios' => array_map(fn($x) => ['usuario' => $x['u'], 'rol' => $x['rol'] ?? 'operario', 'creado' => $x['creado'] ?? null, 'nombre' => trim(($x['nombre'] ?? '') . ' ' . ($x['apellido'] ?? ''))], $lista)]);
     }
     if ($accion === 'crearUsuario' && $metodo === 'POST') {
         $j = cuerpo();

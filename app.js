@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.34';
+const VERSION = '1.35';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -201,6 +201,47 @@ function botonUsuario() {
   b.id = 'usrBtn'; b.className = 'usr'; b.dataset.act = 'usuario'; b.setAttribute('aria-label', 'Tu usuario');
   b.innerHTML = `<span class="usr-av">${esc(iniciales(USUARIO))}</span><span class="usr-n">${esc(USUARIO)}</span><svg class="chd"><use href="#i-chd"/></svg>`;
   $('.top-der').appendChild(b);
+}
+/* mi perfil: datos personales, usuario y contraseña */
+async function panelPerfil() {
+  let d;
+  try { const r = await api('perfil'); d = await r.json(); if (!r.ok) throw new Error(d.error); }
+  catch (e) { toast(e.message || 'No se pudo leer tu perfil', 'err'); return; }
+  const m = $('#modal'), box = m.firstElementChild;
+  const campo = (id, eti, val, extra = '') => `<div class="fld"><label class="eti" for="${id}">${eti}</label><input id="${id}" class="in" value="${esc(val || '')}" ${extra}></div>`;
+  box.innerHTML = `<form id="pfForm" class="usr-pan pf-pan" novalidate><div class="usr-pan-cab"><h3>Mi perfil</h3><button type="button" class="ico" data-act="ucerrar" aria-label="Cerrar"><svg><use href="#i-x"/></svg></button></div>
+    <div class="pf-cab"><span class="usr-av">${esc(iniciales(((d.nombre || '') + ' ' + (d.apellido || '')).trim() || d.usuario))}</span><div><b>${esc(((d.nombre || '') + ' ' + (d.apellido || '')).trim() || d.usuario)}</b><small>${d.rol === 'admin' ? 'Administrador' : 'Operario'}${d.creado ? ' · desde ' + esc(txFecha(String(d.creado).slice(0, 10))) : ''}</small></div></div>
+    <section><span class="eti">Datos personales</span><div class="pf-grid">${campo('pfNom', 'Nombre', d.nombre, 'maxlength="60" autocomplete="given-name"')}${campo('pfApe', 'Apellido', d.apellido, 'maxlength="60" autocomplete="family-name"')}${campo('pfMail', 'Email', d.email, 'type="email" maxlength="120" autocomplete="email" inputmode="email" placeholder="nombre@ejemplo.com"')}${campo('pfTel', 'Teléfono', d.telefono, 'type="tel" maxlength="30" autocomplete="tel" inputmode="tel" placeholder="+54 9 11 1234 5678"')}</div></section>
+    <section><span class="eti">Cuenta</span><div class="pf-grid">${campo('pfUsr', 'Usuario', d.usuario, 'maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false"')}<div class="fld"><span class="eti">Rol</span><span class="pf-rol">${d.rol === 'admin' ? 'Administrador' : 'Operario'}</span></div></div></section>
+    <section><span class="eti">Contraseña</span><small class="pf-nota">Completá solo si querés cambiarla. La actual también se pide para cambiar el usuario.</small><div class="pf-grid">${campo('pfAct', 'Contraseña actual', '', 'type="password" maxlength="128" autocomplete="current-password"')}<span></span>${campo('pfNue', 'Contraseña nueva', '', 'type="password" maxlength="128" autocomplete="new-password" placeholder="al menos 8 caracteres"')}${campo('pfRep', 'Repetir la nueva', '', 'type="password" maxlength="128" autocomplete="new-password"')}</div></section>
+    <p class="lg-err" id="pfErr" role="alert"></p>
+    <div class="pf-pie"><button type="button" class="btn-s" data-act="ucerrar">Cancelar</button><button class="btn-p" type="submit"><svg><use href="#i-check"/></svg>Guardar cambios</button></div>
+  </form>`;
+  m.hidden = false; m.onclick = e => { if (e.target === m) m.hidden = true; };
+  $('#pfForm').onsubmit = async e => {
+    e.preventDefault();
+    const err = t => { $('#pfErr').textContent = t; };
+    const v = id => $('#' + id).value.trim();
+    const usuario = v('pfUsr').toLowerCase(), actual = $('#pfAct').value, nueva = $('#pfNue').value, rep = $('#pfRep').value;
+    if (v('pfMail') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v('pfMail'))) return err('El email no es válido');
+    if (!/^[a-z0-9._-]{3,32}$/.test(usuario)) return err('El usuario debe tener de 3 a 32 letras minúsculas, números, puntos o guiones');
+    if (nueva || rep) { if (nueva.length < 8) return err('La contraseña nueva debe tener al menos 8 caracteres'); if (nueva !== rep) return err('Las contraseñas nuevas no coinciden'); if (!actual) return err('Escribí tu contraseña actual para cambiarla'); }
+    if (usuario !== d.usuario && !actual) return err('Para cambiar el usuario, escribí tu contraseña actual');
+    err(''); const btn = e.submitter || $('#pfForm .btn-p'); btn.disabled = true;
+    try {
+      if (nueva) {
+        const r = await api('cambiarClave', { actual, nueva }); const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.ok) { btn.disabled = false; return err(r.status === 429 ? 'Demasiados intentos. Probá en 15 min.' : (j.error || 'No se pudo cambiar la contraseña')); }
+      }
+      const r = await api('guardarPerfil', { nombre: v('pfNom'), apellido: v('pfApe'), email: v('pfMail'), telefono: v('pfTel'), usuario, clave: nueva || actual });
+      const j = await r.json().catch(() => ({}));
+      btn.disabled = false;
+      if (!r.ok || !j.ok) return err(r.status === 429 ? 'Demasiados intentos. Probá en 15 min.' : (j.error || 'No se pudieron guardar los cambios'));
+      if (j.usuario !== USUARIO) { USUARIO = j.usuario; ls.set(LS_USR, j.usuario); const ub = $('#usrBtn'); if (ub) ub.remove(); botonUsuario(); }
+      m.hidden = true;
+      toast(nueva ? 'Perfil y contraseña actualizados' : 'Perfil actualizado', 'ok');
+    } catch (x) { btn.disabled = false; err('No hay conexión con el servidor'); }
+  };
 }
 /* panel de ajustes del administrador: campos, datos y configuración compartida */
 function panelAjustes() {
@@ -1576,9 +1617,10 @@ const A = {
   ajustes: () => { cerrarPop(); if (esAdmin()) panelAjustes(); },
   exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>`),
   pass: () => { cerrarPop(); cambiarClave(); },
+  perfil: () => { cerrarPop(); panelPerfil(); },
   usuario: b => {
     const admin = SES.rol === 'admin';
-    abrirPop(b, `<div class="usr-cab"><span class="usr-av">${esc(iniciales(USUARIO))}</span><div><b>${esc(USUARIO || '')}</b><small>${admin ? 'Administrador' : 'Operario'} · ${SES.recordar ? 'sesión mantenida 30 días' : 'sesión de 12 h sin uso'}</small></div></div><div class="op-g">${op('pass', '', 'Cambiar contraseña', '')}${admin ? op('usuarios', '', 'Administrar usuarios', 'agregar o quitar accesos') : ''}</div>${admin ? `<div class="op-g">${op('ajustes', '', 'Ajustes', 'campos, datos y configuración')}</div>` : ''}<div class="op-g">${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>`);
+    abrirPop(b, `<div class="usr-cab"><span class="usr-av">${esc(iniciales(USUARIO))}</span><div><b>${esc(USUARIO || '')}</b><small>${admin ? 'Administrador' : 'Operario'} · ${SES.recordar ? 'sesión mantenida 30 días' : 'sesión de 12 h sin uso'}</small></div></div><div class="op-g">${op('perfil', '', 'Mi perfil', 'nombre, email, teléfono, usuario y contraseña')}${admin ? op('usuarios', '', 'Administrar usuarios', 'agregar o quitar accesos') : ''}</div>${admin ? `<div class="op-g">${op('ajustes', '', 'Ajustes', 'campos, datos y configuración')}</div>` : ''}<div class="op-g">${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>`);
   },
   usuarios: () => { cerrarPop(); panelUsuarios(); },
   urol: b => { b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); },

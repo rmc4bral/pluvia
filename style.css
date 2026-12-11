@@ -608,3 +608,17 @@ body.v3-max{overflow:hidden}
 .aj-campos div{display:flex;flex-direction:column}
 .aj-campos b{font-weight:500;font-size:var(--f2)}
 .aj-campos small{color:var(--mut);font-size:var(--f1)}
+
+/* ---------- mi perfil ---------- */
+.pf-pan{width:min(520px,calc(100vw - 32px))}
+.pf-pan section{display:flex;flex-direction:column;gap:10px;padding-top:14px;border-top:1px solid var(--line)}
+.pf-cab{display:flex;align-items:center;gap:12px}
+.pf-cab .usr-av{width:42px;height:42px;font-size:15px}
+.pf-cab div{display:flex;flex-direction:column}
+.pf-cab b{font-weight:500;font-size:var(--f3)}
+.pf-cab small{color:var(--mut);font-size:var(--f1)}
+.pf-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
+.pf-rol{display:flex;align-items:center;height:44px;color:var(--mut);font-size:var(--f2)}
+.pf-nota{color:var(--dim);font-size:var(--f1);margin-top:-4px}
+.pf-pie{display:flex;justify-content:flex-end;gap:10px}
+@media (max-width:760px){.pf-grid{grid-template-columns:1fr}.pf-grid>span:empty{display:none}}

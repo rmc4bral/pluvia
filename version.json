@@ -1,4 +1,4 @@
 {
-  "version": "1.32",
-  "notas": "Botón Centrar, clima reordenado en el celular, y capas y Ajustes (importar y exportar) solo para administradores."
+  "version": "1.33",
+  "notas": "Ajustes (importar, exportar y copias) dentro del perfil del administrador."
 }

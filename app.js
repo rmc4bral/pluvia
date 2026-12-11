@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.32';
+const VERSION = '1.33';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -193,7 +193,7 @@ async function cerrarSesion() {
   location.replace(location.pathname);
 }
 const iniciales = u => { const p = String(u || '?').split(/[._-]+/).filter(Boolean); return (p.length > 1 ? p[0][0] + p[1][0] : String(u || '?').slice(0, 2)).toUpperCase(); };
-function botonAjustes() { const b = $('#ajBtn'); if (b) b.hidden = !esAdmin(); }
+function botonAjustes() { const b = $('#ajBtn'); if (b) b.hidden = servidor || !esAdmin(); }
 function botonUsuario() {
   botonAjustes();
   if (!servidor || !USUARIO || $('#usrBtn')) return;
@@ -1566,7 +1566,7 @@ const A = {
   pass: () => { cerrarPop(); cambiarClave(); },
   usuario: b => {
     const admin = SES.rol === 'admin';
-    abrirPop(b, `<div class="usr-cab"><span class="usr-av">${esc(iniciales(USUARIO))}</span><div><b>${esc(USUARIO || '')}</b><small>${admin ? 'Administrador' : 'Operario'} · ${SES.recordar ? 'sesión mantenida 30 días' : 'sesión de 12 h sin uso'}</small></div></div><div class="op-g">${op('pass', '', 'Cambiar contraseña', '')}${admin ? op('usuarios', '', 'Administrar usuarios', 'agregar o quitar accesos') : ''}</div><div class="op-g">${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>`);
+    abrirPop(b, `<div class="usr-cab"><span class="usr-av">${esc(iniciales(USUARIO))}</span><div><b>${esc(USUARIO || '')}</b><small>${admin ? 'Administrador' : 'Operario'} · ${SES.recordar ? 'sesión mantenida 30 días' : 'sesión de 12 h sin uso'}</small></div></div><div class="op-g">${op('pass', '', 'Cambiar contraseña', '')}${admin ? op('usuarios', '', 'Administrar usuarios', 'agregar o quitar accesos') : ''}</div>${admin ? `<div class="op-g"><span class="eti">Ajustes</span>${op('importar', '', 'Importar KML o KMZ', 'agrega un campo con sus lotes')}${op('csv', '', 'Exportar registros (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>` : ''}<div class="op-g">${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>`);
   },
   usuarios: () => { cerrarPop(); panelUsuarios(); },
   urol: b => { b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); },

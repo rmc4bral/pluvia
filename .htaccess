@@ -1,5 +1,9 @@
 # Pluvia · rodma.dev — reglas de seguridad del sitio
 Options -Indexes
+DirectoryIndex index.html
+<IfModule LiteSpeed>
+  CacheLookup off
+</IfModule>
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteCond %{HTTPS} !=on
@@ -16,4 +20,8 @@ Options -Indexes
   Header always set Referrer-Policy "same-origin"
   Header always set Permissions-Policy "geolocation=(self), camera=(), microphone=()"
   Header always set Content-Security-Policy "frame-ancestors 'none'"
+  # la página, el código y la versión nunca se guardan viejos en caché
+  <FilesMatch "\.(html|js|css|json|php)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
 </IfModule>

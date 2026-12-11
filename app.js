@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.36';
+const VERSION = '1.37';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -209,13 +209,13 @@ async function panelPerfil() {
   catch (e) { toast(e.message || 'No se pudo leer tu perfil', 'err'); return; }
   const m = $('#modal'), box = m.firstElementChild;
   const campo = (id, eti, val, extra = '') => `<div class="fld"><label class="eti" for="${id}">${eti}</label><input id="${id}" class="in" value="${esc(val || '')}" ${extra}></div>`;
-  box.innerHTML = `<form id="pfForm" class="usr-pan pf-pan" novalidate><div class="usr-pan-cab"><h3>Mi perfil</h3><button type="button" class="ico" data-act="ucerrar" aria-label="Cerrar"><svg><use href="#i-x"/></svg></button></div>
-    <div class="pf-cab"><span class="usr-av">${esc(iniciales(((d.nombre || '') + ' ' + (d.apellido || '')).trim() || d.usuario))}</span><div><b>${esc(((d.nombre || '') + ' ' + (d.apellido || '')).trim() || d.usuario)}</b><small>${d.rol === 'admin' ? 'Administrador' : 'Operario'}${d.creado ? ' · desde ' + esc(txFecha(String(d.creado).slice(0, 10))) : ''}</small></div></div>
+  const nom = ((d.nombre || '') + ' ' + (d.apellido || '')).trim();
+  box.innerHTML = `<form id="pfForm" class="usr-pan pf-pan" novalidate>
+    <div class="pf-cab"><span class="usr-av">${esc(iniciales(nom || d.usuario))}</span><div><span class="eti">Mi perfil</span><b>${esc(nom || d.usuario)}</b><small>${d.rol === 'admin' ? 'Administrador' : 'Operario'}${d.creado ? ' · desde ' + esc(txFecha(String(d.creado).slice(0, 10))) : ''}</small></div><button type="button" class="ico" data-act="ucerrar" aria-label="Cerrar"><svg><use href="#i-x"/></svg></button></div>
     <section><span class="eti">Datos personales</span><div class="pf-grid">${campo('pfNom', 'Nombre', d.nombre, 'maxlength="60" autocomplete="given-name"')}${campo('pfApe', 'Apellido', d.apellido, 'maxlength="60" autocomplete="family-name"')}${campo('pfMail', 'Email', d.email, 'type="email" maxlength="120" autocomplete="email" inputmode="email" placeholder="nombre@ejemplo.com"')}${campo('pfTel', 'Teléfono', d.telefono, 'type="tel" maxlength="30" autocomplete="tel" inputmode="tel" placeholder="+54 9 11 1234 5678"')}</div></section>
     <section><span class="eti">Cuenta</span><div class="pf-grid">${campo('pfUsr', 'Usuario', d.usuario, 'maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false"')}<div class="fld"><span class="eti">Rol</span><span class="pf-rol">${d.rol === 'admin' ? 'Administrador' : 'Operario'}</span></div></div></section>
-    <section><span class="eti">Contraseña</span><small class="pf-nota">Completá solo si querés cambiarla. La actual también se pide para cambiar el usuario.</small><div class="pf-grid">${campo('pfAct', 'Contraseña actual', '', 'type="password" maxlength="128" autocomplete="current-password"')}<span></span>${campo('pfNue', 'Contraseña nueva', '', 'type="password" maxlength="128" autocomplete="new-password" placeholder="al menos 8 caracteres"')}${campo('pfRep', 'Repetir la nueva', '', 'type="password" maxlength="128" autocomplete="new-password"')}</div></section>
-    <p class="lg-err" id="pfErr" role="alert"></p>
-    <div class="pf-pie"><button type="button" class="btn-s" data-act="ucerrar">Cancelar</button><button class="btn-p" type="submit"><svg><use href="#i-check"/></svg>Guardar cambios</button></div>
+    <section><span class="eti">Contraseña <small>· completá solo para cambiarla o para cambiar el usuario</small></span><div class="pf-grid tres">${campo('pfAct', 'Actual', '', 'type="password" maxlength="128" autocomplete="current-password"')}${campo('pfNue', 'Nueva', '', 'type="password" maxlength="128" autocomplete="new-password" placeholder="mín. 8 caracteres"')}${campo('pfRep', 'Repetir la nueva', '', 'type="password" maxlength="128" autocomplete="new-password"')}</div></section>
+    <div class="pf-pie"><p class="lg-err" id="pfErr" role="alert"></p><button type="button" class="btn-s" data-act="ucerrar">Cancelar</button><button class="btn-p" type="submit"><svg><use href="#i-check"/></svg>Guardar</button></div>
   </form>`;
   m.hidden = false; m.onclick = e => { if (e.target === m) m.hidden = true; };
   $('#pfForm').onsubmit = async e => {
@@ -1153,7 +1153,8 @@ function posClima() {
   return Promise.resolve({ ...centroCampos(cs), fuente: 'campo', nombre: esTodos() ? 'Todos los campos' : cs[0].nombre });
 }
 async function clima() {
-  if (CL.cargando) return; CL.cargando = true;
+  if (CL.cargando) { CL.otra = true; return; }
+  CL.cargando = true; CL.otra = false;
   try {
     const pos = await posClima();
     const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(4)}&longitude=${pos.lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=7&wind_speed_unit=kmh`;
@@ -1171,6 +1172,7 @@ async function clima() {
     if (!CL.dato) $('#clima').innerHTML = `<div class="c-err"><svg class="wx"><use href="#w-nube"/></svg><span>No se pudo obtener el clima.</span><button class="btn-s" data-act="climaref">Reintentar</button></div>`;
   }
   CL.cargando = false;
+  if (CL.otra) { CL.otra = false; clima(); }
 }
 async function nombreLugar(pos) {
   try {

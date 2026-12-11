@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.23';
+const VERSION = '1.24';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1105,8 +1105,8 @@ function pintarClima() {
   const d = CL.dato; if (!d) return;
   const cu = d.current, dl = d.daily;
   $('#clima').innerHTML = `
-  <div class="c-loc"><div class="c-lugar"><svg><use href="#i-pin"/></svg><span><b id="cLugar">${esc(CL.lugar)}</b><small id="cAct"></small></span></div><div class="c-yo" id="cYo">${htmlYo()}</div></div>
-  <div class="c-now">${icoWx(cu.weather_code, cu.is_day)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Máx ${Math.round(dl.temperature_2m_max[0])}° · Mín ${Math.round(dl.temperature_2m_min[0])}° · Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
+  <div class="c-loc c-yo" id="cYo">${htmlYo()}</div>
+  <div class="c-now" id="cAct">${icoWx(cu.weather_code, cu.is_day)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Mín ${Math.round(dl.temperature_2m_min[0])}° - Máx ${Math.round(dl.temperature_2m_max[0])}°</small><small class="num">Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
   <div class="c-viento">${brujula(cu.wind_direction_10m)}<div><span class="eti">Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h <em>${rumboLargo(cu.wind_direction_10m)}</em></b><small class="num">Ráfagas ${Math.round(cu.wind_gusts_10m ?? cu.wind_speed_10m)} km/h</small></div></div>
   <div class="c-det"><span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
   <div class="c-sem">${dl.time.map((t, i) => { const f = parse(t); return `<div class="d${i === 0 ? ' ah' : ''}" title="${esc(cap(txFecha(t)))}: ${esc(wx(dl.weather_code[i])[0])}"><span>${i === 0 ? 'Hoy' : `${cap(D3[f.getDay()])} ${f.getDate()}`}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}° <small>${Math.round(dl.temperature_2m_min[i])}°</small></b><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`; }).join('')}</div>`;
@@ -1132,10 +1132,10 @@ function htmlYo() {
       cs.forEach(c => { const k = centro(c), x = distM([pt.lng, pt.lat], [k.lng, k.lat]); if (x < dm) { dm = x; mejor = c; } });
       det = `a ${dm < 1000 ? nf0.format(dm) + ' m' : nf1.format(Math.round(dm / 100) / 10) + ' km'} de ${mejor.nombre}`;
     }
-    return `<svg><use href="#i-loc"/></svg><span><b>${esc(YO.lugar || 'Tu ubicación')}</b><small>${esc(det)}</small></span>`;
+    return `<svg><use href="#i-loc"/></svg><span><small class="eti">Este equipo</small><b>${esc(YO.lugar || 'Tu ubicación')}</b><small>${esc(det)}</small></span>`;
   }
-  if (YO.estado === 'buscando') return `<svg><use href="#i-loc"/></svg><span><small>Buscando tu ubicación…</small></span>`;
-  if (YO.estado === 'denegado') return `<svg><use href="#i-loc"/></svg><span><small>Ubicación bloqueada en el navegador</small></span>`;
+  if (YO.estado === 'buscando') return `<svg><use href="#i-loc"/></svg><span><small class="eti">Este equipo</small><small>Buscando tu ubicación…</small></span>`;
+  if (YO.estado === 'denegado') return `<svg><use href="#i-loc"/></svg><span><small class="eti">Este equipo</small><small>Ubicación bloqueada en el navegador</small></span>`;
   return `<button type="button" class="c-yo-btn" data-act="yoActivar"><svg><use href="#i-loc"/></svg>Usar la ubicación de este equipo</button>`;
 }
 function pintarYo() { const el = $('#cYo'); if (el) el.innerHTML = htmlYo(); }
@@ -1163,7 +1163,7 @@ setInterval(() => { if (YO.estado === 'ok') buscarYo(); }, CADA);
 function tickClima() {
   const el = $('#cAct'); if (!el || !CL.ts) return;
   const min = Math.floor((Date.now() - CL.ts) / 60e3), rest = Math.max(0, Math.ceil((CL.ts + CADA - Date.now()) / 60e3));
-  el.textContent = `${min < 1 ? 'Actualizado recién' : `Hace ${min} min`} · próxima en ${rest} min`;
+  el.title = `Clima ${min < 1 ? 'actualizado recién' : `actualizado hace ${min} min`} · próxima actualización en ${rest} min`;
 }
 setInterval(tickClima, 30e3);
 setInterval(() => { clima(); if (S.sat !== 'none') capaSatelite(); }, CADA);

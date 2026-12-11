@@ -1,4 +1,4 @@
 {
-  "version": "1.23",
-  "notas": "Brújula de viento con ráfagas y ubicación del equipo en el clima."
+  "version": "1.24",
+  "notas": "Clima reordenado: ubicación del equipo, mínima y máxima, brújula más grande e ícono de la gota."
 }

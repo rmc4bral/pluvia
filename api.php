@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.26 · rodma.dev
+ * Pluvia v1.27 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.

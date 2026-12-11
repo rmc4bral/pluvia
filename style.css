@@ -149,29 +149,31 @@ svg.brujula{width:72px;height:72px;flex:none}
 @keyframes fxPing{0%{box-shadow:0 0 0 0 rgba(76,180,255,.45)}70%,100%{box-shadow:0 0 0 9px rgba(76,180,255,0)}}
 /* escena del clima actual */
 .c-now{min-width:330px;padding-right:150px!important}
-.fx-cielo{background:linear-gradient(180deg,#1d3550,#16263a)}
-.cielo-sol.cielo-dia,.cielo-nub-sol.cielo-dia{background:linear-gradient(180deg,#2c6aa6 0%,#1f4f80 60%,#1a3f66)}
-.cielo-nube{background:linear-gradient(180deg,#34465a,#253445)}
-.cielo-lluvia,.cielo-llovizna,.cielo-niebla{background:linear-gradient(180deg,#3a4c60,#26364a)}
-.cielo-tormenta{background:linear-gradient(180deg,#272f3e,#1a212d)}
-.cielo-nieve{background:linear-gradient(180deg,#45586c,#2e3e50)}
-.fx-cielo.cielo-noche{background:linear-gradient(180deg,#121c33,#0d1526)}
-.cielo-noche.cielo-lluvia,.cielo-noche.cielo-llovizna,.cielo-noche.cielo-tormenta,.cielo-noche.cielo-nube{background:linear-gradient(180deg,#1b2534,#121a26)!important}
+.fx-cielo{--cielo:linear-gradient(180deg,#1d3550,#16263a)}
+.cielo-sol.cielo-dia,.cielo-nub-sol.cielo-dia{--cielo:linear-gradient(180deg,#2c6aa6 0%,#1f4f80 60%,#1a3f66)}
+.cielo-nube{--cielo:linear-gradient(180deg,#34465a,#253445)}
+.cielo-lluvia,.cielo-llovizna,.cielo-niebla{--cielo:linear-gradient(180deg,#3a4c60,#26364a)}
+.cielo-tormenta{--cielo:linear-gradient(180deg,#272f3e,#1a212d)}
+.cielo-nieve{--cielo:linear-gradient(180deg,#45586c,#2e3e50)}
+.fx-cielo.cielo-noche{--cielo:linear-gradient(180deg,#121c33,#0d1526)}
+.cielo-noche.cielo-lluvia,.cielo-noche.cielo-llovizna,.cielo-noche.cielo-tormenta,.cielo-noche.cielo-nube{--cielo:linear-gradient(180deg,#1b2534,#121a26)}
+.fx-cielo::before{content:"";position:absolute;inset:0;background:var(--cielo);opacity:.42;-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 38%,#000 82%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 38%,#000 82%,transparent 100%)}
+.fx-escena{opacity:.78;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 22%,#000 88%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 22%,#000 88%,transparent 100%)}
 .fx-escena{position:absolute;right:0;top:0;bottom:0;width:150px}
-.fx-velo{inset:0;background:linear-gradient(90deg,rgba(10,12,15,.5) 0%,rgba(10,12,15,.2) 50%,transparent 75%)}
+.fx-velo{display:none}
 .fx-astro{right:34px;top:14px;width:46px;height:46px;border-radius:50%}
 .fx-disco-sol{background:radial-gradient(circle at 40% 38%,#fff3c4,#ffd45e 45%,#f5a623);box-shadow:0 0 22px 6px rgba(255,201,74,.45),0 0 60px 18px rgba(255,201,74,.18);animation:fxLatido 6s ease-in-out infinite}
 .fx-disco-luna{width:38px;height:38px;right:44px;top:16px;background:radial-gradient(circle at 38% 36%,#f4f6fa,#c9d0da 60%,#9aa4b2);box-shadow:0 0 18px 4px rgba(220,230,255,.25)}
 .fx-disco-luna::after{content:"";position:absolute;width:9px;height:9px;left:20px;top:9px;border-radius:50%;background:rgba(120,130,145,.35);box-shadow:-10px 12px 0 -2px rgba(120,130,145,.3),4px 17px 0 -3px rgba(120,130,145,.28)}
 .fx svg.fx-n{position:absolute;left:var(--x);top:var(--y);width:var(--w);height:calc(var(--w)*.5);overflow:visible;animation:fxVaiven var(--t) ease-in-out var(--r) infinite alternate}
 @keyframes fxVaiven{from{transform:translateX(-10px)}to{transform:translateX(12px)}}
-.n-cuerpo{fill:rgba(225,233,242,.82)}
-.n-luz{fill:rgba(255,255,255,.55)}
+.n-cuerpo{fill:rgba(225,233,242,.62)}
+.n-luz{fill:rgba(255,255,255,.4)}
 .fx-n.n-atras .n-cuerpo{fill:rgba(205,215,228,.6)}
 .fx-n.n-lejos{opacity:.55}
-.fx-n.n-gris .n-cuerpo{fill:rgba(160,174,190,.88)}.fx-n.n-gris .n-luz{fill:rgba(205,215,228,.45)}
-.fx-n.n-oscura .n-cuerpo{fill:rgba(92,104,122,.95)}.fx-n.n-oscura .n-luz{fill:rgba(140,152,170,.45)}
-.fx-n.fx-frente{filter:drop-shadow(0 3px 6px rgba(0,0,0,.25))}
+.fx-n.n-gris .n-cuerpo{fill:rgba(160,174,190,.7)}.fx-n.n-gris .n-luz{fill:rgba(205,215,228,.45)}
+.fx-n.n-oscura .n-cuerpo{fill:rgba(110,122,140,.75)}.fx-n.n-oscura .n-luz{fill:rgba(140,152,170,.45)}
+.fx-n.n-frente{filter:drop-shadow(0 3px 6px rgba(0,0,0,.18))}
 .fx-zona{position:absolute;left:8px;right:4px;top:40px;bottom:0;overflow:hidden}
 .fx-zona .fx-gota{width:1.5px;opacity:calc(var(--o) + .3);background:linear-gradient(180deg,transparent,rgba(210,235,255,1))}
 .fx svg.fx-centella{--x:80px;--y:34px;--w:16px;height:32px;width:16px;fill:#ffe27a;filter:drop-shadow(0 0 6px rgba(255,226,122,.8));opacity:0;animation:fxCentella 7s linear infinite}

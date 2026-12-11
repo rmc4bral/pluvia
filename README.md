@@ -1,4 +1,4 @@
-# Pluvia v1.26 · Registro de lluvias
+# Pluvia v1.27 · Registro de lluvias
 
 ## Archivos
 - `index.html`, `style.css`, `app.js`: la aplicación.

@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.24';
+const VERSION = '1.25';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1077,7 +1077,7 @@ async function clima() {
   if (CL.cargando) return; CL.cargando = true;
   try {
     const pos = await posClima();
-    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(4)}&longitude=${pos.lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=10&wind_speed_unit=kmh`;
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pos.lat.toFixed(4)}&longitude=${pos.lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max&timezone=auto&forecast_days=7&wind_speed_unit=kmh`;
     const r = await fetch(u, { cache: 'no-store' });
     if (!r.ok) throw new Error('clima');
     const j = await r.json();
@@ -1106,11 +1106,62 @@ function pintarClima() {
   const cu = d.current, dl = d.daily;
   $('#clima').innerHTML = `
   <div class="c-loc c-yo" id="cYo">${htmlYo()}</div>
-  <div class="c-now" id="cAct">${icoWx(cu.weather_code, cu.is_day)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Mín ${Math.round(dl.temperature_2m_min[0])}° - Máx ${Math.round(dl.temperature_2m_max[0])}°</small><small class="num">Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
-  <div class="c-viento">${brujula(cu.wind_direction_10m)}<div><span class="eti">Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h <em>${rumboLargo(cu.wind_direction_10m)}</em></b><small class="num">Ráfagas ${Math.round(cu.wind_gusts_10m ?? cu.wind_speed_10m)} km/h</small></div></div>
-  <div class="c-det"><span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
-  <div class="c-sem">${dl.time.map((t, i) => { const f = parse(t); return `<div class="d${i === 0 ? ' ah' : ''}" title="${esc(cap(txFecha(t)))}: ${esc(wx(dl.weather_code[i])[0])}"><span>${i === 0 ? 'Hoy' : `${cap(D3[f.getDay()])} ${f.getDate()}`}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}° <small>${Math.round(dl.temperature_2m_min[i])}°</small></b><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`; }).join('')}</div>`;
+  <div class="c-now" id="cAct">${fxAhora(cu)}${icoWx(cu.weather_code, cu.is_day)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Mín ${Math.round(dl.temperature_2m_min[0])}° - Máx ${Math.round(dl.temperature_2m_max[0])}°</small><small class="num">Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
+  <div class="c-viento">${fxViento(cu)}${brujula(cu.wind_direction_10m)}<div><span class="eti">Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h <em>${rumboLargo(cu.wind_direction_10m)}</em></b><small class="num">Ráfagas ${Math.round(cu.wind_gusts_10m ?? cu.wind_speed_10m)} km/h</small></div></div>
+  <div class="c-det">${fxDet(cu)}<span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
+  <div class="c-sem">${fxSem(dl)}${dl.time.slice(0, 7).map((t, i) => { const f = parse(t); return `<div class="d${i === 0 ? ' ah' : ''}" title="${esc(cap(txFecha(t)))}: ${esc(wx(dl.weather_code[i])[0])}"><span>${i === 0 ? 'Hoy' : `${cap(D3[f.getDay()])} ${f.getDate()}`}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}° <small>${Math.round(dl.temperature_2m_min[i])}°</small></b><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`; }).join('')}</div>`;
   tickClima();
+}
+/* ---------- fondos animados de la franja del clima (solo CSS: transform y opacidad) ---------- */
+const rnd = (a, b) => a + Math.random() * (b - a);
+const f1 = n => n.toFixed(1);
+const capaFx = (cls, html) => `<div class="fx ${cls}" aria-hidden="true">${html}</div>`;
+function fxNubes(n, op) {
+  return Array.from({ length: n }, (_, i) => `<i class="fx-nube" style="--x:${f1(rnd(-30, 80))}%;--y:${f1(rnd(-35, 35))}%;--w:${f1(rnd(90, 160))}px;--o:${op};--t:${f1(rnd(38, 70))}s;--r:-${f1(rnd(0, 60))}s"></i>`).join('');
+}
+function fxLluvia(n, largo, sesgo, rapido) {
+  return `<div class="fx-cae" style="--sesgo:${f1(sesgo)}deg">${Array.from({ length: n }, () => `<i class="fx-gota" style="--x:${f1(rnd(-10, 110))}%;--l:${f1(rnd(largo * .7, largo * 1.3))}px;--t:${f1(rnd(rapido * .8, rapido * 1.25))}s;--r:-${f1(rnd(0, 2))}s;--o:${f1(rnd(.25, .6))}"></i>`).join('')}</div>`;
+}
+function fxVidrio(n) {
+  return Array.from({ length: n }, () => `<i class="fx-perla" style="--x:${f1(rnd(2, 98))}%;--y:${f1(rnd(5, 90))}%;--s:${f1(rnd(2, 5))}px;--t:${f1(rnd(7, 16))}s;--r:-${f1(rnd(0, 16))}s"></i>`).join('');
+}
+function fxNieve(n) {
+  return Array.from({ length: n }, () => `<i class="fx-copo" style="--x:${f1(rnd(0, 100))}%;--s:${f1(rnd(2, 4))}px;--t:${f1(rnd(5, 9))}s;--r:-${f1(rnd(0, 9))}s;--d:${f1(rnd(-14, 14))}px"></i>`).join('');
+}
+function fxEstrellas(n) {
+  return Array.from({ length: n }, () => `<i class="fx-estrella" style="--x:${f1(rnd(2, 98))}%;--y:${f1(rnd(5, 95))}%;--t:${f1(rnd(2.5, 6))}s;--r:-${f1(rnd(0, 6))}s"></i>`).join('');
+}
+/* inclinación de la lluvia según el viento (componente este-oeste) */
+function sesgoViento(cu) {
+  const hacia = ((+cu.wind_direction_10m || 0) + 180) * Math.PI / 180;
+  return Math.max(-24, Math.min(24, -Math.sin(hacia) * (+cu.wind_speed_10m || 0) * .9));
+}
+function fxAhora(cu) {
+  const k = wx(cu.weather_code)[1], dia = !!cu.is_day, sg = sesgoViento(cu);
+  let h = '', cls = 'fx-' + k + (dia ? '' : ' fx-noche');
+  if (k === 'sol') h = dia ? '<i class="fx-sol"></i>' : fxEstrellas(14);
+  else if (k === 'nub-sol') h = (dia ? '<i class="fx-sol"></i>' : fxEstrellas(9)) + fxNubes(2, .16);
+  else if (k === 'nube') h = fxNubes(4, .2);
+  else if (k === 'niebla') h = '<i class="fx-banda" style="--y:22%;--t:26s"></i><i class="fx-banda" style="--y:55%;--t:34s;--r:-12s"></i><i class="fx-banda" style="--y:80%;--t:30s;--r:-20s"></i>';
+  else if (k === 'llovizna') h = fxNubes(3, .18) + fxLluvia(16, 9, sg, 1.4) + fxVidrio(8);
+  else if (k === 'lluvia') h = fxNubes(3, .2) + fxLluvia(30, 16, sg, .8) + fxVidrio(12);
+  else if (k === 'tormenta') h = fxNubes(4, .24) + fxLluvia(38, 18, sg, .65) + fxVidrio(12) + '<i class="fx-rayo"></i>';
+  else if (k === 'nieve') h = fxNubes(3, .18) + fxNieve(22);
+  return capaFx(cls, h);
+}
+function fxViento(cu) {
+  const v = +cu.wind_speed_10m || 0, hacia = ((+cu.wind_direction_10m || 0) + 180) % 360;
+  const t = Math.max(1.1, 5.5 - v / 9), n = Math.round(Math.min(16, 6 + v / 4));
+  const ls = Array.from({ length: n }, () => `<i class="fx-raya" style="--y:${f1(rnd(4, 96))}%;--l:${f1(rnd(26, 70))}px;--t:${f1(rnd(t * .75, t * 1.3))}s;--r:-${f1(rnd(0, t * 1.3))}s;--o:${f1(rnd(.18, .45))}"></i>`).join('');
+  return capaFx('fx-viento', `<div class="fx-giro" style="--ang:${hacia - 90}deg">${ls}</div>`);
+}
+function fxDet(cu) {
+  const n = Math.round(Math.max(3, (+cu.relative_humidity_2m || 0) / 9));
+  return capaFx('fx-det', fxVidrio(n));
+}
+function fxSem(dl) {
+  const llueve = dl.precipitation_sum.slice(0, 7).some(x => x >= .1);
+  return capaFx('fx-sem', fxNubes(3, .09) + (llueve ? fxLluvia(14, 10, -6, 1.6) : ''));
 }
 const RUMBOS = ['norte', 'noreste', 'este', 'sudeste', 'sur', 'sudoeste', 'oeste', 'noroeste'];
 const rumboLargo = g => `del ${RUMBOS[Math.round((((g % 360) + 360) % 360) / 45) % 8]}`;
@@ -1118,7 +1169,7 @@ const rumboLargo = g => `del ${RUMBOS[Math.round((((g % 360) + 360) % 360) / 45)
 function brujula(g) {
   const d = ((+g || 0) % 360 + 360) % 360;
   const marcas = Array.from({ length: 24 }, (_, i) => { const a = i * 15 * Math.PI / 180, r1 = i % 6 ? 24.5 : 22.5; return `<line x1="${(30 + r1 * Math.sin(a)).toFixed(1)}" y1="${(30 - r1 * Math.cos(a)).toFixed(1)}" x2="${(30 + 27 * Math.sin(a)).toFixed(1)}" y2="${(30 - 27 * Math.cos(a)).toFixed(1)}"/>`; }).join('');
-  return `<svg class="brujula" viewBox="0 0 60 60" role="img" aria-label="Viento ${rumboLargo(d)}, ${Math.round(d)} grados"><circle cx="30" cy="30" r="28" class="b-aro"/><g class="b-marcas">${marcas}</g><text x="30" y="14.5" class="b-n">N</text><g transform="rotate(${(d + 180) % 360} 30 30)"><path d="M30 8l6 13h-12z" class="b-punta"/><rect x="28.6" y="19" width="2.8" height="24" rx="1.4" class="b-eje"/><circle cx="30" cy="45" r="3.2" class="b-cola"/></g><circle cx="30" cy="30" r="2.2" class="b-centro"/></svg>`;
+  return `<svg class="brujula" viewBox="0 0 60 60" role="img" aria-label="Viento ${rumboLargo(d)}, ${Math.round(d)} grados"><circle cx="30" cy="30" r="28" class="b-aro"/><g class="b-marcas">${marcas}</g><text x="30" y="14.5" class="b-n">N</text><text x="46.6" y="32.6" class="b-l">E</text><text x="30" y="50.8" class="b-l">S</text><text x="13.4" y="32.6" class="b-l">O</text><g transform="rotate(${(d + 180) % 360} 30 30)"><path d="M30 8l6 13h-12z" class="b-punta"/><rect x="28.6" y="19" width="2.8" height="24" rx="1.4" class="b-eje"/><circle cx="30" cy="45" r="3.2" class="b-cola"/></g><circle cx="30" cy="30" r="2.2" class="b-centro"/></svg>`;
 }
 /* ubicación del equipo: ciudad, y lote o distancia al campo */
 const YO = { pos: null, lugar: '', estado: 'nada' };

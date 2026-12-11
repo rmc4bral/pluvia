@@ -93,7 +93,7 @@ a{color:var(--acc);text-decoration:none}
 /* ---------- franja de clima ---------- */
 .clima{flex:none;display:flex;align-items:stretch;min-height:0;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none}
 .clima::-webkit-scrollbar{display:none}
-.clima>div{display:flex;align-items:center;gap:12px;padding:8px 16px;flex:none;scroll-snap-align:start}
+.clima>div{position:relative;overflow:hidden;isolation:isolate;display:flex;align-items:center;gap:12px;padding:8px 16px;flex:none;scroll-snap-align:start}
 .clima>div+div{border-left:1px solid var(--line)}
 .c-cargando{color:var(--mut)}
 .wx{width:30px;height:30px}
@@ -117,6 +117,37 @@ svg.brujula{width:72px;height:72px;flex:none}
 .b-n{fill:var(--mut);font-size:7.5px;font-weight:600;text-anchor:middle;font-family:inherit}
 .b-punta{fill:var(--acc)}.b-eje{fill:var(--acc);opacity:.55}.b-cola{fill:none;stroke:var(--acc);stroke-width:1.6}
 .b-centro{fill:var(--ink)}
+.b-l{fill:var(--dim);font-size:6.5px;font-weight:600;text-anchor:middle;font-family:inherit}
+
+/* fondos animados del clima */
+.fx{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.fx i{position:absolute;display:block}
+.fx-lluvia,.fx-llovizna,.fx-tormenta{background:linear-gradient(180deg,rgba(76,180,255,.08),rgba(76,180,255,0) 75%)}
+.fx-nube{left:var(--x);top:var(--y);width:var(--w);height:calc(var(--w)*.42);border-radius:50%;background:radial-gradient(closest-side,rgba(210,225,240,var(--o)),transparent);filter:blur(6px);animation:fxDeriva var(--t) linear var(--r) infinite}
+@keyframes fxDeriva{from{transform:translateX(-60%)}to{transform:translateX(120%)}}
+.fx-cae{position:absolute;inset:-20% -10%;transform:rotate(var(--sesgo))}
+.fx-gota{left:var(--x);top:0;width:1px;height:var(--l);opacity:var(--o);background:linear-gradient(180deg,transparent,rgba(170,215,255,.95));animation:fxCae var(--t) linear var(--r) infinite}
+@keyframes fxCae{from{transform:translateY(-30px)}to{transform:translateY(150px)}}
+.fx-perla{left:var(--x);top:var(--y);width:var(--s);height:calc(var(--s)*1.15);border-radius:50% 50% 50% 50%/45% 45% 55% 55%;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.55),rgba(140,200,255,.12) 55%,transparent 72%);box-shadow:0 .5px 0 rgba(0,0,0,.25);animation:fxPerla var(--t) ease-in var(--r) infinite}
+@keyframes fxPerla{0%,55%{transform:translateY(0);opacity:0}62%{opacity:.9}100%{transform:translateY(26px);opacity:0}}
+.fx-copo{left:var(--x);top:-6px;width:var(--s);height:var(--s);border-radius:50%;background:rgba(240,246,255,.75);animation:fxCopo var(--t) linear var(--r) infinite}
+@keyframes fxCopo{from{transform:translate(0,-8px)}50%{transform:translate(var(--d),50px)}to{transform:translate(0,110px)}}
+.fx-sol{right:-40px;top:-60px;width:150px;height:150px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,201,74,.30),rgba(255,201,74,.08) 55%,transparent);animation:fxLatido 7s ease-in-out infinite}
+@keyframes fxLatido{50%{transform:scale(1.12);opacity:.7}}
+.fx-noche{background:linear-gradient(180deg,rgba(40,60,110,.16),transparent 80%)}
+.fx-estrella{left:var(--x);top:var(--y);width:2px;height:2px;border-radius:50%;background:#dfe9ff;animation:fxBrilla var(--t) ease-in-out var(--r) infinite}
+@keyframes fxBrilla{0%,100%{opacity:.15}50%{opacity:.8}}
+.fx-banda{left:-50%;top:var(--y);width:200%;height:16px;background:linear-gradient(90deg,transparent,rgba(200,215,230,.12),transparent);filter:blur(4px);animation:fxBanda var(--t) ease-in-out var(--r,0s) infinite alternate}
+@keyframes fxBanda{to{transform:translateX(25%)}}
+.fx-rayo{inset:0;background:rgba(200,225,255,.22);opacity:0;animation:fxRayo 9s linear infinite}
+@keyframes fxRayo{0%,90%,94%,100%{opacity:0}91%{opacity:1}92%{opacity:.2}93%{opacity:.8}}
+.fx-giro{position:absolute;left:50%;top:50%;width:420px;height:420px;margin:-210px 0 0 -210px;transform:rotate(var(--ang))}
+.fx-raya{left:0;top:var(--y);width:var(--l);height:1px;border-radius:1px;opacity:var(--o);background:linear-gradient(90deg,transparent,rgba(170,215,255,.9),transparent);animation:fxRaya var(--t) linear var(--r) infinite}
+@keyframes fxRaya{from{transform:translateX(-80px)}to{transform:translateX(440px)}}
+.c-yo>svg{position:relative}
+.c-yo:has(b)>svg{animation:fxPing 2.6s ease-out infinite;border-radius:50%}
+@keyframes fxPing{0%{box-shadow:0 0 0 0 rgba(76,180,255,.45)}70%,100%{box-shadow:0 0 0 9px rgba(76,180,255,0)}}
+@media (prefers-reduced-motion:reduce){.fx i,.fx-giro,.c-yo>svg{animation:none!important}}
 .c-acc{display:flex;gap:2px;margin-left:-8px}
 .c-now .wx{width:34px;height:34px}
 .c-temp{font-size:34px;font-weight:200;line-height:1;letter-spacing:-.04em}

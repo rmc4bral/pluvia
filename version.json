@@ -1,4 +1,4 @@
 {
-  "version": "1.24",
-  "notas": "Clima reordenado: ubicación del equipo, mínima y máxima, brújula más grande e ícono de la gota."
+  "version": "1.25",
+  "notas": "Pronóstico de 7 días y fondos animados en el clima según el tiempo y el viento."
 }

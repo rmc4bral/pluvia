@@ -98,14 +98,16 @@ a{color:var(--acc);text-decoration:none}
 .c-cargando{color:var(--mut)}
 .wx{width:30px;height:30px}
 .c-loc{min-width:200px}
-.c-yo>svg{width:18px;height:18px;color:var(--acc)}
-.c-yo>span{display:flex;flex-direction:column;line-height:1.25}
-.c-yo b{font-weight:500;font-size:var(--f2);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.c-yo small{color:var(--mut);font-size:var(--f1);white-space:nowrap}
-.c-yo .eti{font-size:11px;letter-spacing:.02em}
-.c-yo-btn{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 10px;margin-left:-10px;border-radius:var(--r);color:var(--acc);font-size:var(--f1)}
-.c-yo-btn:hover{background:var(--hov)}
-.c-yo-btn svg{width:16px;height:16px}
+.c-loc{padding-left:10px!important;padding-right:10px!important}
+.c-ubi{display:flex;align-items:center;gap:10px;width:100%;height:100%;min-height:60px;padding:6px 10px;border-radius:var(--r);text-align:left;color:inherit}
+.c-ubi:hover{background:var(--hov)}
+.c-ubi .u-ico{width:18px;height:18px;color:var(--acc)}
+.c-ubi>span{display:flex;flex-direction:column;line-height:1.25;min-width:0;flex:1}
+.c-ubi b{font-weight:500;font-size:var(--f2);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c-ubi small{color:var(--mut);font-size:var(--f1);white-space:nowrap}
+.c-ubi .eti{font-size:11px;letter-spacing:.02em}
+.c-ubi .u-cambiar{width:14px;height:14px;color:var(--mut);margin-left:4px}
+.c-ubi:hover .u-cambiar{color:var(--ink)}
 
 /* fondos animados del clima */
 .fx{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
@@ -132,8 +134,7 @@ a{color:var(--acc);text-decoration:none}
 .fx-giro{position:absolute;left:50%;top:50%;width:420px;height:420px;margin:-210px 0 0 -210px;transform:rotate(var(--ang))}
 .fx-raya{left:0;top:var(--y);width:var(--l);height:1px;border-radius:1px;opacity:var(--o);background:linear-gradient(90deg,transparent,rgba(170,215,255,.9),transparent);animation:fxRaya var(--t) linear var(--r) infinite}
 @keyframes fxRaya{from{transform:translateX(-80px)}to{transform:translateX(440px)}}
-.c-yo>svg{position:relative}
-.c-yo:has(b)>svg{animation:fxPing 2.6s ease-out infinite;border-radius:50%}
+.c-ubi.viva .u-ico{animation:fxPing 2.6s ease-out infinite;border-radius:50%}
 @keyframes fxPing{0%{box-shadow:0 0 0 0 rgba(76,180,255,.45)}70%,100%{box-shadow:0 0 0 9px rgba(76,180,255,0)}}
 /* escena del clima actual */
 .c-now{min-width:300px;padding-right:90px!important}
@@ -174,7 +175,7 @@ a{color:var(--acc);text-decoration:none}
 
 .c-now>:not(.fx){text-shadow:0 1px 6px rgba(0,0,0,.35)}
 .c-now .c-desc small{color:rgba(225,233,242,.78)}
-@media (prefers-reduced-motion:reduce){.fx i,.fx svg,.fx-giro,.c-yo>svg{animation:none!important}.fx-centella{opacity:0!important}}
+@media (prefers-reduced-motion:reduce){.fx i,.fx svg,.fx-giro,.c-ubi .u-ico{animation:none!important}.fx-centella{opacity:0!important}}
 .c-viento{gap:18px!important;padding:6px 18px 6px 18px!important}
 .v-datos{display:flex;flex-direction:column;gap:2px;min-width:176px}
 .v-tit{display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}

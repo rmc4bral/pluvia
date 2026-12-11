@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.28';
+const VERSION = '1.29';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1065,13 +1065,29 @@ const rumbo = g => ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(((g %
 const CADA = 20 * 60e3;
 const CL = { ts: 0, dato: null, lugar: '', pos: null, cargando: false };
 /* el clima sigue al campo elegido en el mapa (con «Todos los campos», el centro de todos) */
-function posClima() {
-  const cs = camposVis();
-  if (!cs.length) return Promise.resolve({ lat: -34.6, lng: -58.4, fuente: 'campo', nombre: 'Buenos Aires' });
+/* centro de un grupo de campos: el centro de sus lotes y pluviómetros */
+function centroCampos(cs) {
   const pts = cs.flatMap(c => c.lotes.flatMap(l => l.ring).concat(pluvs(c).map(p => [p.lng, p.lat])));
   const b = pts.length ? turf.bbox(turf.multiPoint(pts)) : null;
-  const k = b ? { lat: (b[1] + b[3]) / 2, lng: (b[0] + b[2]) / 2 } : centro(cs[0]);
-  return Promise.resolve({ ...k, fuente: 'campo', nombre: esTodos() ? 'Todos los campos' : cs[0].nombre });
+  return b ? { lat: (b[1] + b[3]) / 2, lng: (b[0] + b[2]) / 2 } : centro(cs[0]);
+}
+/* de dónde se toma el clima: este equipo, un campo fijo o el campo elegido en el mapa */
+const LS_CLIMA = 'pluvia.climaDe';
+const campoPor = id => DB.campos.find(c => c.id === id) || null;
+let CLIMA_DE = (() => { try { return localStorage.getItem(LS_CLIMA); } catch (e) { return null; } })();
+function climaDe() {
+  const v = CLIMA_DE || (YO.estado === 'ok' ? 'yo' : 'mapa');
+  if (v === 'yo') return YO.pos ? 'yo' : 'mapa';
+  if (v !== 'mapa' && !campoPor(v)) return 'mapa';
+  return v;
+}
+function posClima() {
+  const de = climaDe();
+  if (de === 'yo') return Promise.resolve({ ...YO.pos, fuente: 'equipo', nombre: YO.lugar || 'Este equipo' });
+  if (de !== 'mapa') { const c = campoPor(de); return Promise.resolve({ ...centroCampos([c]), fuente: 'campo', nombre: c.nombre }); }
+  const cs = camposVis();
+  if (!cs.length) return Promise.resolve({ lat: -34.6, lng: -58.4, fuente: 'campo', nombre: 'Buenos Aires' });
+  return Promise.resolve({ ...centroCampos(cs), fuente: 'campo', nombre: esTodos() ? 'Todos los campos' : cs[0].nombre });
 }
 async function clima() {
   if (CL.cargando) return; CL.cargando = true;
@@ -1186,21 +1202,39 @@ function brujula(g, vel) {
 }
 /* ubicación del equipo: ciudad, y lote o distancia al campo */
 const YO = { pos: null, lugar: '', estado: 'nada' };
+function detalleYo() {
+  const cs = DB.campos, pt = { lat: YO.pos.lat, lng: YO.pos.lng };
+  for (const c of cs) { const l = loteDe(c, pt); if (l) return `en el lote ${l.nombre} de ${c.nombre}`; }
+  if (!cs.length) return '';
+  let mejor = null, dm = Infinity;
+  cs.forEach(c => { const k = centro(c), x = distM([pt.lng, pt.lat], [k.lng, k.lat]); if (x < dm) { dm = x; mejor = c; } });
+  return `a ${dm < 1000 ? nf0.format(dm) + ' m' : nf1.format(Math.round(dm / 100) / 10) + ' km'} de ${mejor.nombre}`;
+}
+const fCoord = k => `${k.lat.toFixed(4).replace('.', ',')}°, ${k.lng.toFixed(4).replace('.', ',')}°`;
 function htmlYo() {
-  if (YO.estado === 'ok' && YO.pos) {
-    const cs = DB.campos, pt = { lat: YO.pos.lat, lng: YO.pos.lng };
-    let det = '';
-    for (const c of cs) { const l = loteDe(c, pt); if (l) { det = `en el lote ${l.nombre} de ${c.nombre}`; break; } }
-    if (!det && cs.length) {
-      let mejor = null, dm = Infinity;
-      cs.forEach(c => { const k = centro(c), x = distM([pt.lng, pt.lat], [k.lng, k.lat]); if (x < dm) { dm = x; mejor = c; } });
-      det = `a ${dm < 1000 ? nf0.format(dm) + ' m' : nf1.format(Math.round(dm / 100) / 10) + ' km'} de ${mejor.nombre}`;
-    }
-    return `<svg><use href="#i-loc"/></svg><span><small class="eti">Este equipo</small><b>${esc(YO.lugar || 'Tu ubicación')}</b><small>${esc(det)}</small></span>`;
+  const de = climaDe();
+  let ico = 'i-pin', eti, nom, det, viva = false;
+  if (de === 'yo') { ico = 'i-loc'; viva = true; eti = 'Este equipo'; nom = YO.lugar || 'Tu ubicación'; det = detalleYo(); }
+  else if (de !== 'mapa') { const c = campoPor(de); eti = 'Campo'; nom = c.nombre; det = `${fha(haLotes(c))} ha · ${fCoord(centroCampos([c]))}`; }
+  else {
+    const cs = camposVis();
+    eti = 'Campo del mapa'; nom = !cs.length ? 'Sin campos' : esTodos() ? 'Todos los campos' : cs[0].nombre;
+    det = cs.length ? `${fha(cs.reduce((s, c) => s + haLotes(c), 0))} ha · ${fCoord(centroCampos(cs))}` : '';
+    if (CLIMA_DE === 'yo' && YO.estado === 'buscando') det = 'Buscando la ubicación del equipo…';
+    if (CLIMA_DE === 'yo' && YO.estado === 'denegado') det = 'Ubicación del equipo bloqueada en el navegador';
   }
-  if (YO.estado === 'buscando') return `<svg><use href="#i-loc"/></svg><span><small class="eti">Este equipo</small><small>Buscando tu ubicación…</small></span>`;
-  if (YO.estado === 'denegado') return `<svg><use href="#i-loc"/></svg><span><small class="eti">Este equipo</small><small>Ubicación bloqueada en el navegador</small></span>`;
-  return `<button type="button" class="c-yo-btn" data-act="yoActivar"><svg><use href="#i-loc"/></svg>Usar la ubicación de este equipo</button>`;
+  return `<button type="button" class="c-ubi${viva ? ' viva' : ''}" data-act="climaDe" aria-label="Elegir de dónde se muestra el clima"><svg class="u-ico"><use href="#${ico}"/></svg><span><small class="eti">${esc(eti)}</small><b>${esc(nom)}</b><small>${esc(det)}</small></span><svg class="u-cambiar"><use href="#i-chd"/></svg></button>`;
+}
+function menuClimaDe(b) {
+  const de = climaDe(), fijo = CLIMA_DE;
+  const yoSub = YO.estado === 'ok' ? esc(YO.lugar || 'ubicación actual') : YO.estado === 'denegado' ? 'bloqueada en el navegador' : 'usa la ubicación del navegador';
+  abrirPop(b, `<div class="op-g"><span class="eti">Ver el clima de</span>${op('climaSel', 'yo', 'Este equipo', yoSub, de === 'yo')}${op('climaSel', 'mapa', 'Campo del mapa', 'sigue al campo elegido en el mapa', de === 'mapa' && fijo !== 'yo')}</div>${DB.campos.length ? `<div class="op-g"><span class="eti">Campos</span>${DB.campos.map(c => op('climaSel', c.id, esc(c.nombre), `${fha(haLotes(c))} ha`, de === c.id)).join('')}</div>` : ''}`);
+}
+function elegirClimaDe(v) {
+  CLIMA_DE = v; try { localStorage.setItem(LS_CLIMA, v); } catch (e) { /* sin almacenamiento */ }
+  cerrarPop();
+  if (v === 'yo' && YO.estado !== 'ok') buscarYo();
+  pintarYo(); clima();
 }
 function pintarYo() { const el = $('#cYo'); if (el) el.innerHTML = htmlYo(); }
 function buscarYo() {
@@ -1210,12 +1244,13 @@ function buscarYo() {
     const nueva = { lat: p.coords.latitude, lng: p.coords.longitude };
     const movio = !YO.pos || distM([YO.pos.lng, YO.pos.lat], [nueva.lng, nueva.lat]) > 500;
     YO.pos = nueva; YO.estado = 'ok'; S.geo = nueva; pintarYo();
+    if (climaDe() === 'yo' && (movio || !CL.pos || CL.pos.fuente !== 'equipo')) clima();
     if (movio || !YO.lugar) {
       try {
         const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${nueva.lat}&longitude=${nueva.lng}&localityLanguage=es`);
         const j = await r.json(); YO.lugar = [j.city || j.locality, j.principalSubdivision].filter(Boolean).join(', ');
-      } catch (e) { YO.lugar = `${nf1.format(Math.round(nueva.lat * 1e4) / 1e4)}, ${nf1.format(Math.round(nueva.lng * 1e4) / 1e4)}`; }
-      pintarYo();
+      } catch (e) { YO.lugar = fCoord(nueva); }
+      pintarYo(); if (climaDe() === 'yo' && CL.dato) { CL.lugar = YO.lugar; }
     }
   }, err => { YO.estado = err && err.code === 1 ? 'denegado' : (YO.pos ? 'ok' : 'nada'); pintarYo(); }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 10 * 60e3 });
 }
@@ -1531,6 +1566,8 @@ const A = {
   quitardemo: async () => { if (!await confirmar('Quitar el ejemplo', 'Se borra el campo de ejemplo y sus lluvias simuladas.', 'Quitar')) return; quitarDemo(); S.campoId = DB.campos[0]?.id || null; S.sel = null; guardar(); refrescar(); },
   climaref: () => { cerrarPop(); clima(); },
   yoActivar: () => buscarYo(),
+  climaDe: b => menuClimaDe(b),
+  climaSel: b => elegirClimaDe(b.dataset.v),
   v3d: () => abrirV3(),
   v3cerrar: () => cerrarV3(),
   v3max: () => maxV3(),
@@ -1545,7 +1582,7 @@ const A = {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const f = A[b.dataset.act]; if (!f) return;
-  const esAnclaPop = ['pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
+  const esAnclaPop = ['climaDe', 'pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
   if (esAnclaPop && popAnchor === b && !$('#pop').hidden) { cerrarPop(); return; }
   e.preventDefault(); f(b, e);
 });

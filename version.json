@@ -1,4 +1,4 @@
 {
-  "version": "1.33",
-  "notas": "Ajustes (importar, exportar y copias) dentro del perfil del administrador."
+  "version": "1.34",
+  "notas": "Panel de Ajustes propio para el administrador y alertas sin barra de desplazamiento."
 }

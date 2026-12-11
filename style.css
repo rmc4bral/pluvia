@@ -565,7 +565,9 @@ body.v3-max{overflow:hidden}
 .alerta-btn.n-rojo{color:#ff5b5b}.alerta-btn.n-rojo .al-n{background:#ff5b5b;color:#fff}
 .alerta-btn.n-naranja svg,.alerta-btn.n-rojo svg{animation:alVibra 3.2s ease-in-out infinite;transform-origin:50% 10%}
 @keyframes alVibra{0%,84%,100%{transform:rotate(0)}87%{transform:rotate(12deg)}90%{transform:rotate(-10deg)}93%{transform:rotate(6deg)}96%{transform:rotate(-3deg)}}
-.al-pan{width:min(380px,calc(100vw - 24px));display:flex;flex-direction:column;gap:8px}
+.pop:has(.al-pan){max-width:min(380px,calc(100vw - 16px));overflow-x:hidden}
+.al-pan{width:min(366px,calc(100vw - 32px));display:flex;flex-direction:column;gap:8px}
+.al-it p,.al-it small{overflow-wrap:anywhere}
 .al-cab{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:2px 4px}
 .al-cab small{color:var(--dim);font-size:11px}
 .al-lista{display:flex;flex-direction:column;gap:2px;max-height:min(52vh,420px);overflow:auto}
@@ -589,3 +591,20 @@ body.v3-max{overflow:hidden}
 .al-not span{flex:1}
 .al-fuentes{margin:0 6px 2px;font-size:10.5px;line-height:1.4;color:var(--dim)}
 @media (prefers-reduced-motion:reduce){.alerta-btn svg{animation:none!important}}
+
+/* ---------- panel de ajustes ---------- */
+.aj-pan section{display:flex;flex-direction:column;gap:6px}
+.aj-pan section+section{padding-top:14px;border-top:1px solid var(--line)}
+.aj-fila{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:6px 0}
+.aj-fila.col{flex-direction:column;align-items:flex-start;gap:8px}
+.aj-fila>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.aj-fila b{font-weight:500;font-size:var(--f2)}
+.aj-fila small{color:var(--mut);font-size:var(--f1);line-height:1.35}
+.aj-fila .btn-s{flex:none}
+.aj-campos{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.aj-campos li{display:flex;align-items:center;gap:10px;padding:7px 0}
+.aj-campos li+li{border-top:1px solid var(--line)}
+.aj-campos svg{width:16px;height:16px;color:var(--acc)}
+.aj-campos div{display:flex;flex-direction:column}
+.aj-campos b{font-weight:500;font-size:var(--f2)}
+.aj-campos small{color:var(--mut);font-size:var(--f1)}

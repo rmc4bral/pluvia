@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.33';
+const VERSION = '1.34';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -201,6 +201,18 @@ function botonUsuario() {
   b.id = 'usrBtn'; b.className = 'usr'; b.dataset.act = 'usuario'; b.setAttribute('aria-label', 'Tu usuario');
   b.innerHTML = `<span class="usr-av">${esc(iniciales(USUARIO))}</span><span class="usr-n">${esc(USUARIO)}</span><svg class="chd"><use href="#i-chd"/></svg>`;
   $('.top-der').appendChild(b);
+}
+/* panel de ajustes del administrador: campos, datos y configuración compartida */
+function panelAjustes() {
+  const m = $('#modal'), box = m.firstElementChild;
+  const fila = (act, tit, sub, ico, txt) => `<div class="aj-fila"><div><b>${tit}</b><small>${sub}</small></div><button class="btn-s" data-act="${act}"><svg><use href="#i-${ico}"/></svg>${txt}</button></div>`;
+  const campos = DB.campos.map(c => `<li><svg><use href="#i-pin"/></svg><div><b>${esc(c.nombre)}</b><small class="num">${fha(haLotes(c))} ha · ${c.lotes.length} lote${c.lotes.length === 1 ? '' : 's'} · ${pluvs(c).length} pluviómetro${pluvs(c).length === 1 ? '' : 's'}</small></div></li>`).join('');
+  box.innerHTML = `<div class="usr-pan aj-pan"><div class="usr-pan-cab"><h3>Ajustes</h3><button class="ico" data-act="ucerrar" aria-label="Cerrar"><svg><use href="#i-x"/></svg></button></div>
+    <section><span class="eti">Campos</span>${campos ? `<ul class="aj-campos">${campos}</ul>` : '<p class="vacio">Todavía no hay campos cargados.</p>'}${fila('importar', 'Importar KML o KMZ', 'agrega un campo con sus lotes y pluviómetros', 'upload', 'Importar')}</section>
+    <section><span class="eti">Mapa</span><div class="aj-fila col"><div><b>Radio general de los pluviómetros</b><small>área que cubre cada pluviómetro en el mapa de lluvia; se aplica a todos los usuarios</small></div><div class="chips">${[1000, 2000, 3000, 5000, 8000, 12000].map(r => `<button type="button" data-act="radiodef" data-v="${r}" class="${DB.config.radio === r ? 'on' : ''}">${fkm(r)}</button>`).join('')}</div></div></section>
+    <section><span class="eti">Datos</span>${fila('csv', 'Exportar registros', 'todas las lluvias en CSV, para Excel o Google Sheets', 'download', 'CSV')}${fila('json', 'Copia de seguridad', 'campos, pluviómetros y registros en un archivo JSON', 'download', 'Descargar')}${fila('importar', 'Restaurar una copia', 'elegí un archivo JSON de copia de seguridad', 'upload', 'Restaurar')}</section>
+  </div>`;
+  m.hidden = false; m.onclick = e => { if (e.target === m) m.hidden = true; };
 }
 async function panelUsuarios() {
   const m = $('#modal'), box = m.firstElementChild;
@@ -1560,13 +1572,13 @@ const A = {
   herrok: () => terminarArea(),
   herrno: () => { salirHerr(); refrescar(); },
   herrsalir: () => salirHerr(),
-  importar: () => { cerrarPop(); if (!esAdmin()) { toast('Solo un administrador puede importar', 'err'); return; } $('#fArchivo').click(); },
-  ajustes: b => { if (!esAdmin()) return; abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${op('importar', '', 'Importar KML o KMZ', 'agrega un campo con sus lotes')}</div><div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g"><span class="eti">Restaurar</span>${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>`); },
+  importar: () => { cerrarPop(); $('#modal').hidden = true; if (!esAdmin()) { toast('Solo un administrador puede importar', 'err'); return; } $('#fArchivo').click(); },
+  ajustes: () => { cerrarPop(); if (esAdmin()) panelAjustes(); },
   exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>`),
   pass: () => { cerrarPop(); cambiarClave(); },
   usuario: b => {
     const admin = SES.rol === 'admin';
-    abrirPop(b, `<div class="usr-cab"><span class="usr-av">${esc(iniciales(USUARIO))}</span><div><b>${esc(USUARIO || '')}</b><small>${admin ? 'Administrador' : 'Operario'} · ${SES.recordar ? 'sesión mantenida 30 días' : 'sesión de 12 h sin uso'}</small></div></div><div class="op-g">${op('pass', '', 'Cambiar contraseña', '')}${admin ? op('usuarios', '', 'Administrar usuarios', 'agregar o quitar accesos') : ''}</div>${admin ? `<div class="op-g"><span class="eti">Ajustes</span>${op('importar', '', 'Importar KML o KMZ', 'agrega un campo con sus lotes')}${op('csv', '', 'Exportar registros (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>` : ''}<div class="op-g">${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>`);
+    abrirPop(b, `<div class="usr-cab"><span class="usr-av">${esc(iniciales(USUARIO))}</span><div><b>${esc(USUARIO || '')}</b><small>${admin ? 'Administrador' : 'Operario'} · ${SES.recordar ? 'sesión mantenida 30 días' : 'sesión de 12 h sin uso'}</small></div></div><div class="op-g">${op('pass', '', 'Cambiar contraseña', '')}${admin ? op('usuarios', '', 'Administrar usuarios', 'agregar o quitar accesos') : ''}</div>${admin ? `<div class="op-g">${op('ajustes', '', 'Ajustes', 'campos, datos y configuración')}</div>` : ''}<div class="op-g">${op('salir', '', 'Cerrar sesión', 'borra la copia de este equipo')}</div>`);
   },
   usuarios: () => { cerrarPop(); panelUsuarios(); },
   urol: b => { b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); },
@@ -1601,7 +1613,7 @@ const A = {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const f = A[b.dataset.act]; if (!f) return;
-  const esAnclaPop = ['ajustes', 'alertas', 'climaDe', 'pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
+  const esAnclaPop = ['alertas', 'climaDe', 'pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
   if (esAnclaPop && popAnchor === b && !$('#pop').hidden) { cerrarPop(); return; }
   e.preventDefault(); f(b, e);
 });
@@ -1963,7 +1975,7 @@ function panelAlertas(b, refrescando) {
   const n = estadoNotif(), act = AL.lista;
   const cab = `<div class="al-cab"><span class="eti">Alertas · próximas 48 h</span><small>${AL.ts ? `Revisado ${fHora(AL.ts)}` : 'Revisando…'}${AL.smnOk === false ? ' · SMN sin respuesta' : ''}</small></div>`;
   const lista = act.length ? `<div class="al-lista">${act.map(itemAlerta).join('')}</div>` : `<p class="al-vacia">${AL.ts ? 'Sin alertas para tus campos ni para este equipo.' : 'Buscando alertas…'}</p>`;
-  const pie = `<div class="al-not"><svg><use href="#i-bell"/></svg><span>${n.txt}</span>${n.act}</div><p class="al-fuentes">Fuentes: SMN (alertas oficiales y avisos a muy corto plazo) y consenso de los modelos ECMWF, GFS, ICON y GEM. Umbrales del SMN para la región pampeana.</p>`;
+  const pie = `<div class="al-not"><svg><use href="#i-bell"/></svg><span>${n.txt}</span>${n.act}</div>`;
   const html = `<div class="al-pan">${cab}${lista}${pie}</div>`;
   if (refrescando) { $('#pop').innerHTML = html; posPop(); } else abrirPop(b, html);
 }

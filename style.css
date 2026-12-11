@@ -106,18 +106,6 @@ a{color:var(--acc);text-decoration:none}
 .c-yo-btn{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 10px;margin-left:-10px;border-radius:var(--r);color:var(--acc);font-size:var(--f1)}
 .c-yo-btn:hover{background:var(--hov)}
 .c-yo-btn svg{width:16px;height:16px}
-.c-viento{gap:16px!important;padding-left:22px!important;padding-right:26px!important;min-width:250px}
-.c-viento>div{display:flex;flex-direction:column}
-.c-viento b{font-weight:500;font-size:var(--f3);line-height:1.2;white-space:nowrap}
-.c-viento b em{font-style:normal;font-weight:400;font-size:var(--f2);color:var(--mut)}
-.c-viento small{color:var(--mut);font-size:var(--f1);white-space:nowrap}
-svg.brujula{width:72px;height:72px;flex:none}
-.b-aro{fill:rgba(255,255,255,.04);stroke:rgba(255,255,255,.14);stroke-width:1}
-.b-marcas line{stroke:rgba(255,255,255,.28);stroke-width:1}
-.b-n{fill:var(--mut);font-size:7.5px;font-weight:600;text-anchor:middle;font-family:inherit}
-.b-punta{fill:var(--acc)}.b-eje{fill:var(--acc);opacity:.55}.b-cola{fill:none;stroke:var(--acc);stroke-width:1.6}
-.b-centro{fill:var(--ink)}
-.b-l{fill:var(--dim);font-size:6.5px;font-weight:600;text-anchor:middle;font-family:inherit}
 
 /* fondos animados del clima */
 .fx{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
@@ -148,7 +136,7 @@ svg.brujula{width:72px;height:72px;flex:none}
 .c-yo:has(b)>svg{animation:fxPing 2.6s ease-out infinite;border-radius:50%}
 @keyframes fxPing{0%{box-shadow:0 0 0 0 rgba(76,180,255,.45)}70%,100%{box-shadow:0 0 0 9px rgba(76,180,255,0)}}
 /* escena del clima actual */
-.c-now{min-width:330px;padding-right:150px!important}
+.c-now{min-width:300px;padding-right:90px!important}
 .fx-cielo{--cielo:linear-gradient(180deg,#1d3550,#16263a)}
 .cielo-sol.cielo-dia,.cielo-nub-sol.cielo-dia{--cielo:linear-gradient(180deg,#2c6aa6 0%,#1f4f80 60%,#1a3f66)}
 .cielo-nube{--cielo:linear-gradient(180deg,#34465a,#253445)}
@@ -157,10 +145,14 @@ svg.brujula{width:72px;height:72px;flex:none}
 .cielo-nieve{--cielo:linear-gradient(180deg,#45586c,#2e3e50)}
 .fx-cielo.cielo-noche{--cielo:linear-gradient(180deg,#121c33,#0d1526)}
 .cielo-noche.cielo-lluvia,.cielo-noche.cielo-llovizna,.cielo-noche.cielo-tormenta,.cielo-noche.cielo-nube{--cielo:linear-gradient(180deg,#1b2534,#121a26)}
-.fx-cielo::before{content:"";position:absolute;inset:0;background:var(--cielo);opacity:.42;-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 38%,#000 82%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 38%,#000 82%,transparent 100%)}
+.fx-cielo::before{content:"";position:absolute;inset:0;background:var(--cielo);opacity:.35;-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 38%,#000 82%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0%,#000 38%,#000 82%,transparent 100%)}
+.fx-foto{inset:-6%;background-size:cover;background-position:center;opacity:.62;animation:fxKen 46s ease-in-out infinite alternate;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 18%,#000 86%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 18%,#000 86%,transparent 100%)}
+@keyframes fxKen{from{transform:scale(1) translateX(-2%)}to{transform:scale(1.08) translateX(2%)}}
+.cielo-noche .fx-foto{opacity:.5}
+.fx-destello{right:-30px;top:-50px;width:150px;height:150px;border-radius:50%;background:radial-gradient(closest-side,rgba(255,240,200,.55),rgba(255,214,120,.18) 50%,transparent);animation:fxLatido 7s ease-in-out infinite}
 .fx-escena{opacity:.78;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 22%,#000 88%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 22%,#000 88%,transparent 100%)}
 .fx-escena{position:absolute;right:0;top:0;bottom:0;width:150px}
-.fx-velo{display:none}
+.fx-velo{inset:0;background:linear-gradient(90deg,rgba(10,12,15,.55),rgba(10,12,15,.18) 55%,rgba(10,12,15,.05))}
 .fx-astro{right:34px;top:14px;width:46px;height:46px;border-radius:50%}
 .fx-disco-sol{background:radial-gradient(circle at 40% 38%,#fff3c4,#ffd45e 45%,#f5a623);box-shadow:0 0 22px 6px rgba(255,201,74,.45),0 0 60px 18px rgba(255,201,74,.18);animation:fxLatido 6s ease-in-out infinite}
 .fx-disco-luna{width:38px;height:38px;right:44px;top:16px;background:radial-gradient(circle at 38% 36%,#f4f6fa,#c9d0da 60%,#9aa4b2);box-shadow:0 0 18px 4px rgba(220,230,255,.25)}
@@ -183,6 +175,24 @@ svg.brujula{width:72px;height:72px;flex:none}
 .c-now>:not(.fx){text-shadow:0 1px 6px rgba(0,0,0,.35)}
 .c-now .c-desc small{color:rgba(225,233,242,.78)}
 @media (prefers-reduced-motion:reduce){.fx i,.fx svg,.fx-giro,.c-yo>svg{animation:none!important}.fx-centella{opacity:0!important}}
+.c-viento{gap:18px!important;padding:6px 18px 6px 18px!important}
+.v-datos{display:flex;flex-direction:column;gap:2px;min-width:176px}
+.v-tit{display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.v-tit svg{width:13px;height:13px}
+.v-datos dl{display:grid;grid-template-columns:1fr auto;margin:0}
+.v-datos dt,.v-datos dd{margin:0;padding:2px 0;font-size:var(--f1);line-height:16px;border-top:1px solid var(--line)}
+.v-datos dt:first-of-type,.v-datos dd:first-of-type{border-top:0}
+.v-datos dt{color:var(--ink);font-weight:500}
+.v-datos dd{color:var(--mut);text-align:right;white-space:nowrap}
+svg.brujula{width:80px;height:80px;flex:none;overflow:visible}
+.b-marcas line{stroke:rgba(255,255,255,.22);stroke-width:.8}
+.b-marcas line.b-may{stroke:rgba(255,255,255,.5);stroke-width:1}
+.b-l{fill:var(--ink);font-size:8px;font-weight:600;text-anchor:middle;font-family:inherit}
+.b-flecha line,.b-flecha path{stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.b-flecha circle{fill:var(--ink)}
+.b-disco{fill:rgba(18,24,32,.88);stroke:rgba(255,255,255,.06)}
+.b-vel{fill:var(--ink);font-size:17px;font-weight:600;text-anchor:middle;font-family:inherit;letter-spacing:-.02em}
+.b-uni{fill:var(--mut);font-size:8px;text-anchor:middle;font-family:inherit}
 .c-acc{display:flex;gap:2px;margin-left:-8px}
 .c-now .wx{width:34px;height:34px}
 .c-temp{font-size:34px;font-weight:200;line-height:1;letter-spacing:-.04em}

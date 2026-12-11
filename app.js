@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.25';
+const VERSION = '1.26';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1106,7 +1106,7 @@ function pintarClima() {
   const cu = d.current, dl = d.daily;
   $('#clima').innerHTML = `
   <div class="c-loc c-yo" id="cYo">${htmlYo()}</div>
-  <div class="c-now" id="cAct">${fxAhora(cu)}${icoWx(cu.weather_code, cu.is_day)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Mín ${Math.round(dl.temperature_2m_min[0])}° - Máx ${Math.round(dl.temperature_2m_max[0])}°</small><small class="num">Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
+  <div class="c-now" id="cAct">${fxAhora(cu)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Mín ${Math.round(dl.temperature_2m_min[0])}° - Máx ${Math.round(dl.temperature_2m_max[0])}°</small><small class="num">Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
   <div class="c-viento">${fxViento(cu)}${brujula(cu.wind_direction_10m)}<div><span class="eti">Viento</span><b class="num">${Math.round(cu.wind_speed_10m)} km/h <em>${rumboLargo(cu.wind_direction_10m)}</em></b><small class="num">Ráfagas ${Math.round(cu.wind_gusts_10m ?? cu.wind_speed_10m)} km/h</small></div></div>
   <div class="c-det">${fxDet(cu)}<span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
   <div class="c-sem">${fxSem(dl)}${dl.time.slice(0, 7).map((t, i) => { const f = parse(t); return `<div class="d${i === 0 ? ' ah' : ''}" title="${esc(cap(txFecha(t)))}: ${esc(wx(dl.weather_code[i])[0])}"><span>${i === 0 ? 'Hoy' : `${cap(D3[f.getDay()])} ${f.getDate()}`}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}° <small>${Math.round(dl.temperature_2m_min[i])}°</small></b><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`; }).join('')}</div>`;
@@ -1136,18 +1136,26 @@ function sesgoViento(cu) {
   const hacia = ((+cu.wind_direction_10m || 0) + 180) * Math.PI / 180;
   return Math.max(-24, Math.min(24, -Math.sin(hacia) * (+cu.wind_speed_10m || 0) * .9));
 }
+/* escena ilustrada del clima actual: cielo, sol o luna, nubes y precipitación */
+const NUBE = 'M24 46a14 14 0 0 1-2-27.9A20 20 0 0 1 60 12a15 15 0 0 1 22.6 11.4A11.4 11.4 0 0 1 84 46z';
+function nubeSvg(cls, x, y, w, t, r) {
+  return `<svg class="fx-n ${cls}" viewBox="0 0 100 50" style="--x:${x};--y:${y};--w:${w}px;--t:${t}s;--r:-${r}s"><path d="${NUBE}" class="n-cuerpo"/><path d="${NUBE}" class="n-luz" transform="translate(4 -3) scale(.92)"/></svg>`;
+}
 function fxAhora(cu) {
   const k = wx(cu.weather_code)[1], dia = !!cu.is_day, sg = sesgoViento(cu);
-  let h = '', cls = 'fx-' + k + (dia ? '' : ' fx-noche');
-  if (k === 'sol') h = dia ? '<i class="fx-sol"></i>' : fxEstrellas(14);
-  else if (k === 'nub-sol') h = (dia ? '<i class="fx-sol"></i>' : fxEstrellas(9)) + fxNubes(2, .16);
-  else if (k === 'nube') h = fxNubes(4, .2);
-  else if (k === 'niebla') h = '<i class="fx-banda" style="--y:22%;--t:26s"></i><i class="fx-banda" style="--y:55%;--t:34s;--r:-12s"></i><i class="fx-banda" style="--y:80%;--t:30s;--r:-20s"></i>';
-  else if (k === 'llovizna') h = fxNubes(3, .18) + fxLluvia(16, 9, sg, 1.4) + fxVidrio(8);
-  else if (k === 'lluvia') h = fxNubes(3, .2) + fxLluvia(30, 16, sg, .8) + fxVidrio(12);
-  else if (k === 'tormenta') h = fxNubes(4, .24) + fxLluvia(38, 18, sg, .65) + fxVidrio(12) + '<i class="fx-rayo"></i>';
-  else if (k === 'nieve') h = fxNubes(3, .18) + fxNieve(22);
-  return capaFx(cls, h);
+  const astro = dia ? '<i class="fx-astro fx-disco-sol"></i>' : '<i class="fx-astro fx-disco-luna"></i>';
+  const gris = k === 'tormenta' ? ' n-oscura' : (k === 'lluvia' || k === 'llovizna' || k === 'nieve') ? ' n-gris' : '';
+  const nubes = (n) => [nubeSvg('n-frente' + gris, '26px', '14px', 100, 9, 0), nubeSvg('n-atras' + gris, '4px', '2px', 80, 12, 5), nubeSvg('n-lejos' + gris, '84px', '-2px', 62, 15, 8)].slice(0, n).reverse().join('');
+  let h = '';
+  if (k === 'sol') h = astro + (dia ? '' : fxEstrellas(16));
+  else if (k === 'nub-sol') h = astro + (dia ? '' : fxEstrellas(10)) + nubes(1);
+  else if (k === 'nube') h = nubes(3);
+  else if (k === 'niebla') h = nubes(1) + '<i class="fx-banda" style="--y:30%;--t:22s"></i><i class="fx-banda" style="--y:58%;--t:28s;--r:-10s"></i><i class="fx-banda" style="--y:82%;--t:25s;--r:-18s"></i>';
+  else if (k === 'llovizna') h = nubes(2) + `<div class="fx-zona">${fxLluvia(18, 10, sg, 1.2)}</div>` + fxVidrio(8);
+  else if (k === 'lluvia') h = nubes(3) + `<div class="fx-zona">${fxLluvia(34, 16, sg, .75)}</div>` + fxVidrio(12);
+  else if (k === 'tormenta') h = '<i class="fx-rayo"></i>' + nubes(3) + '<svg class="fx-n fx-centella" viewBox="0 0 20 40"><path d="M12 0L3 22h7l-4 18 12-25h-7l5-15z"/></svg>' + `<div class="fx-zona">${fxLluvia(40, 18, sg, .6)}</div>` + fxVidrio(12);
+  else if (k === 'nieve') h = nubes(2) + `<div class="fx-zona">${fxNieve(24)}</div>`;
+  return capaFx(`fx-cielo cielo-${k}${dia ? ' cielo-dia' : ' cielo-noche'}`, `<i class="fx-velo"></i><div class="fx-escena">${h}</div>`);
 }
 function fxViento(cu) {
   const v = +cu.wind_speed_10m || 0, hacia = ((+cu.wind_direction_10m || 0) + 180) % 360;

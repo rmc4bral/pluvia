@@ -445,7 +445,12 @@ body.v3-max{overflow:hidden}
 .gtip{position:absolute;z-index:5;pointer-events:none;padding:8px 12px;font-size:var(--f1);white-space:nowrap;transform:translate(-50%,-100%);background:var(--glass-f)}
 .gtip b{display:block;font-size:var(--f2);font-weight:500}
 .gtip span{color:var(--mut)}
-.e-rank h3{margin:0 0 8px;font-size:var(--f2);font-weight:500;color:var(--mut)}
+.e-rank h3{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 8px;font-size:var(--f2);font-weight:500;color:var(--mut)}
+.e-rank h3 small{font-size:var(--f1);font-weight:400;color:var(--dim)}
+.rk-mas{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:4px;padding:9px 6px;border-top:1px solid var(--line);border-radius:4px;color:var(--acc);font-size:var(--f1)}
+.rk-mas:hover{background:var(--hov)}
+.rk-mas svg{width:14px;height:14px}
+.rk-mas svg.arriba{transform:rotate(180deg)}
 .rk{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;width:100%;padding:9px 6px;text-align:left;border-radius:4px}
 .rk+.rk{border-top:1px solid var(--line)}
 .rk:hover{background:var(--hov)}

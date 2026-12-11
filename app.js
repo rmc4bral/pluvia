@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.30';
+const VERSION = '1.31';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -994,7 +994,14 @@ function renderEstad(anim = true) {
   // ranking por pluviómetro
   const filas = todosPs.map(p => ({ p, v: sumP(p.id, a, b), ha: sectores(DB.campos.find(x => x.id === p.campoId)).por[p.id]?.ha || 0 })).sort((x, y) => y.v - x.v);
   const mxr = Math.max(1, ...filas.map(f => f.v));
-  $('#rank').innerHTML = filas.length ? filas.map(f => `<button class="rk${S.sel === f.p.id ? ' on' : ''}" data-act="rkp" data-v="${esc(f.p.id)}"><span>${esc(f.p.nombre)}<small>${esTodos() ? esc((DB.campos.find(x => x.id === f.p.campoId) || {}).nombre || '') + ' · ' : ''}${fha(f.ha)} ha</small></span><b class="num">${fmm(f.v)} mm</b><i style="--w:${(f.v / mxr * 100).toFixed(1)}%"></i></button>`).join('')
+  const MAXR = 8, todosR = S.rankTodos && filas.length > MAXR;
+  let vis = todosR ? filas : filas.slice(0, MAXR);
+  const elegida = !todosR && S.sel && filas.find(f => f.p.id === S.sel && !vis.includes(f));
+  if (elegida) vis = [...vis.slice(0, MAXR - 1), elegida];
+  const resto = filas.length - vis.length;
+  const fila = f => `<button class="rk${S.sel === f.p.id ? ' on' : ''}" data-act="rkp" data-v="${esc(f.p.id)}"><span>${esc(f.p.nombre)}<small>${esTodos() ? esc((DB.campos.find(x => x.id === f.p.campoId) || {}).nombre || '') + ' · ' : ''}${fha(f.ha)} ha</small></span><b class="num">${fmm(f.v)} mm</b><i style="--w:${(f.v / mxr * 100).toFixed(1)}%"></i></button>`;
+  $('#rankN').textContent = filas.length > MAXR ? `${vis.length} de ${filas.length}` : '';
+  $('#rank').innerHTML = filas.length ? vis.map(fila).join('') + (filas.length > MAXR ? `<button class="rk-mas" data-act="rkmas">${todosR ? 'Mostrar solo los 8 con más lluvia' : `Ver ${resto} pluviómetro${resto > 1 ? 's' : ''} más`}<svg class="${todosR ? 'arriba' : ''}"><use href="#i-chd"/></svg></button>` : '')
     : `<p class="vacio">Tocá «Agregar pluviómetro» sobre el mapa para ubicarlos.</p>`;
 }
 function dibujarGraf(anim) {
@@ -1477,7 +1484,7 @@ const A = {
     const todos = DB.campos.length > 1 ? op('campo', TODOS, 'Todos los campos', `${fha(DB.campos.reduce((n, c) => n + haLotes(c), 0))} ha`, esTodos()) : '';
     abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${todos}${lista}</div><div class="pie-pop"><button class="lnk" data-act="importar">Importar otro campo (KML o KMZ)</button></div>`);
   },
-  campo: b => { S.campoId = b.dataset.v; S.sel = null; S.serie = 'campo'; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); clima(); },
+  campo: b => { S.campoId = b.dataset.v; S.sel = null; S.rankTodos = false; S.serie = 'campo'; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); clima(); },
   cren: async b => { const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop(); const n = await pedirTexto('Renombrar campo', 'Nombre', c.nombre); if (n) { c.nombre = n; guardar(); refrescar(); } },
   cdel: async b => {
     const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop();
@@ -1529,6 +1536,7 @@ const A = {
   },
   verserie: b => { S.serie = b.dataset.v; renderEstad(); $('#estad').scrollIntoView({ behavior: 'smooth' }); },
   rkp: b => seleccionar(b.dataset.v),
+  rkmas: () => { S.rankTodos = !S.rankTodos; refrescar(); },
   area: () => iniciarArea(),
   areaauto: () => { const p = DB.pluvios.find(x => x.id === S.sel); if (p) { p.area = null; geoVer++; guardar(); refrescar(); } },
   pdel: async () => {

@@ -1,4 +1,4 @@
 {
-  "version": "1.30",
-  "notas": "Alertas meteorológicas del SMN y de 4 modelos globales, con notificaciones."
+  "version": "1.31",
+  "notas": "Listado por pluviómetro compacto: los 8 con más lluvia y opción de ver el resto."
 }

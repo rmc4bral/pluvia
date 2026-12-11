@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.31';
+const VERSION = '1.32';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -35,6 +35,7 @@ const ls = {
 };
 const seguro = f => { try { return f(); } catch (e) { return null; } };
 const fc = (...a) => turf.featureCollection(a);
+const esAdmin = () => !servidor || SES.rol === 'admin';
 const movil = () => window.matchMedia('(max-width:760px)').matches;
 
 /* ================= estado ================= */
@@ -192,7 +193,9 @@ async function cerrarSesion() {
   location.replace(location.pathname);
 }
 const iniciales = u => { const p = String(u || '?').split(/[._-]+/).filter(Boolean); return (p.length > 1 ? p[0][0] + p[1][0] : String(u || '?').slice(0, 2)).toUpperCase(); };
+function botonAjustes() { const b = $('#ajBtn'); if (b) b.hidden = !esAdmin(); }
 function botonUsuario() {
+  botonAjustes();
   if (!servidor || !USUARIO || $('#usrBtn')) return;
   const b = document.createElement('button');
   b.id = 'usrBtn'; b.className = 'usr'; b.dataset.act = 'usuario'; b.setAttribute('aria-label', 'Tu usuario');
@@ -779,10 +782,10 @@ function renderOverlays() {
   } else if (c) btn = `<button class="campo-btn" data-act="campos"><span><b>${esc(c.nombre)}</b><small>${fha(haLotes(c))} ha</small></span><svg class="chd"><use href="#i-chd"/></svg></button>`;
   $('#ovCampo').innerHTML = btn ? `${btn}<span class="sep"></span>${htmlNav()}` : `<button class="campo-btn" data-act="importar"><span><b>Sin campos</b><small>Importá un KML</small></span></button>`;
   const ag = S.tool === 'agregar';
-  $('#ovHerr').innerHTML = `<button class="btn-t prim${ag ? ' act' : ''}" data-act="nuevo" data-tip="${ag ? 'Cancelar: tocá el mapa para ubicarlo' : 'Agregar pluviómetro'}" aria-label="Agregar pluviómetro"><svg><use href="#i-${ag ? 'x' : 'plus'}"/></svg></button><button class="btn-t" data-act="capas" data-tip="Capas y radio" aria-label="Capas"><svg><use href="#i-layers"/></svg></button><button class="btn-t" data-act="ubic" data-tip="Mi ubicación" aria-label="Mi ubicación"><svg><use href="#i-loc"/></svg></button><button class="btn-t" data-act="v3d" data-tip="Relieve 3D" aria-label="Relieve 3D"><svg><use href="#i-cubo"/></svg></button><button class="btn-t${S.edit ? ' on' : ''}" data-act="editar" data-tip="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}" aria-pressed="${S.edit}" aria-label="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}"><svg><use href="#i-${S.edit ? 'check' : 'edit'}"/></svg></button>`;
+  $('#ovHerr').innerHTML = `<button class="btn-t prim${ag ? ' act' : ''}" data-act="nuevo" data-tip="${ag ? 'Cancelar: tocá el mapa para ubicarlo' : 'Agregar pluviómetro'}" aria-label="Agregar pluviómetro"><svg><use href="#i-${ag ? 'x' : 'plus'}"/></svg></button>${esAdmin() ? `<button class="btn-t" data-act="capas" data-tip="Capas y radio" aria-label="Capas"><svg><use href="#i-layers"/></svg></button>` : ''}<button class="btn-t" data-act="centrar" data-tip="Centrar" aria-label="Centrar el mapa"><svg><use href="#i-centrar"/></svg></button><button class="btn-t" data-act="ubic" data-tip="Mi ubicación" aria-label="Mi ubicación"><svg><use href="#i-loc"/></svg></button><button class="btn-t" data-act="v3d" data-tip="Relieve 3D" aria-label="Relieve 3D"><svg><use href="#i-cubo"/></svg></button><button class="btn-t${S.edit ? ' on' : ''}" data-act="editar" data-tip="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}" aria-pressed="${S.edit}" aria-label="${S.edit ? 'Terminar edición' : 'Editar pluviómetros'}"><svg><use href="#i-${S.edit ? 'check' : 'edit'}"/></svg></button>`;
   const dv = $('#demoAviso'), demo = cs.some(x => x.demo);
   dv.hidden = !demo;
-  if (demo) dv.innerHTML = `<span>Campo de ejemplo con lluvias simuladas</span><button class="btn-s" data-act="importar">Importar KML</button><button class="btn-s" data-act="quitardemo">Quitar</button>`;
+  if (demo) dv.innerHTML = `<span>Campo de ejemplo con lluvias simuladas</span>${esAdmin() ? '<button class="btn-s" data-act="importar">Importar KML</button><button class="btn-s" data-act="quitardemo">Quitar</button>' : ''}`;
 }
 function capaSatelite() {
   if (capaSat) { map.removeLayer(capaSat); capaSat = null; }
@@ -1127,11 +1130,13 @@ async function nombreLugar(pos) {
 function pintarClima() {
   const d = CL.dato; if (!d) return;
   const cu = d.current, dl = d.daily;
+  $('#clima').classList.toggle('ver-pron', !!S.verPron);
   $('#clima').innerHTML = `
   <div class="c-loc c-yo" id="cYo">${htmlYo()}</div>
   <div class="c-now" id="cAct">${fxAhora(cu)}<div class="c-temp num">${Math.round(cu.temperature_2m)}°</div><div class="c-desc"><b>${wx(cu.weather_code)[0]}</b><small class="num">Mín ${Math.round(dl.temperature_2m_min[0])}° - Máx ${Math.round(dl.temperature_2m_max[0])}°</small><small class="num">Sensación ${Math.round(cu.apparent_temperature)}°</small></div></div>
   <div class="c-viento">${fxViento(cu)}<div class="v-datos"><span class="v-tit"><svg><use href="#i-wind"/></svg>Viento</span><dl><dt>Viento</dt><dd class="num">${Math.round(cu.wind_speed_10m)} km/h</dd><dt>Ráfagas</dt><dd class="num">${Math.round(cu.wind_gusts_10m ?? cu.wind_speed_10m)} km/h</dd><dt>Dirección</dt><dd class="num">${Math.round(((cu.wind_direction_10m % 360) + 360) % 360)}° ${rumbo16(cu.wind_direction_10m)}</dd></dl></div>${brujula(cu.wind_direction_10m, cu.wind_speed_10m)}</div>
   <div class="c-det">${fxDet(cu)}<span><svg><use href="#i-drop"/></svg>Humedad</span><b class="num">${Math.round(cu.relative_humidity_2m)} %</b><span><svg><use href="#i-gauge"/></svg>Presión</span><b class="num">${Math.round(cu.surface_pressure)} hPa</b><span><svg><use href="#i-drop"/></svg>Lluvia hoy</span><b class="num">${fmm(dl.precipitation_sum[0])} mm · ${dl.precipitation_probability_max[0] ?? 0} %</b></div>
+  <button type="button" class="c-pron-btn" data-act="pronostico" aria-expanded="${!!S.verPron}"><span>${S.verPron ? 'Ocultar el pronóstico extendido' : 'Pronóstico extendido · 7 días'}</span><svg class="${S.verPron ? 'arriba' : ''}"><use href="#i-chd"/></svg></button>
   <div class="c-sem">${fxSem(dl)}${dl.time.slice(0, 7).map((t, i) => { const f = parse(t); return `<div class="d${i === 0 ? ' ah' : ''}" title="${esc(cap(txFecha(t)))}: ${esc(wx(dl.weather_code[i])[0])}"><span>${i === 0 ? 'Hoy' : `${cap(D3[f.getDay()])} ${f.getDate()}`}</span>${icoWx(dl.weather_code[i], 1)}<b class="num">${Math.round(dl.temperature_2m_max[i])}° <small>${Math.round(dl.temperature_2m_min[i])}°</small></b><em class="num">${dl.precipitation_sum[i] >= .1 ? fmm(dl.precipitation_sum[i]) + ' mm' : ''}</em></div>`; }).join('')}</div>`;
   tickClima();
 }
@@ -1340,6 +1345,7 @@ function aplicarKML(res) {
   return { c, nuevos, habiaDemo };
 }
 async function importarArchivos(files) {
+  if (!esAdmin()) { toast('Solo un administrador puede importar campos', 'err'); return; }
   let ultimo = null;
   for (const f of files) {
     try {
@@ -1482,7 +1488,7 @@ const A = {
     const lista = DB.campos.map(c => op('campo', c.id, esc(c.nombre), `${fha(haLotes(c))} ha`, !esTodos() && c.id === S.campoId,
       S.edit ? `<button class="ico sm" data-act="cren" data-v="${esc(c.id)}" aria-label="Renombrar"><svg><use href="#i-edit"/></svg></button><button class="ico sm" data-act="cdel" data-v="${esc(c.id)}" aria-label="Eliminar campo"><svg><use href="#i-trash"/></svg></button>` : '')).join('');
     const todos = DB.campos.length > 1 ? op('campo', TODOS, 'Todos los campos', `${fha(DB.campos.reduce((n, c) => n + haLotes(c), 0))} ha`, esTodos()) : '';
-    abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${todos}${lista}</div><div class="pie-pop"><button class="lnk" data-act="importar">Importar otro campo (KML o KMZ)</button></div>`);
+    abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${todos}${lista}</div>${esAdmin() ? `<div class=\"pie-pop\"><button class=\"lnk\" data-act=\"importar\">Importar otro campo (KML o KMZ)</button></div>` : ''}`);
   },
   campo: b => { S.campoId = b.dataset.v; S.sel = null; S.rankTodos = false; S.serie = 'campo'; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); clima(); },
   cren: async b => { const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop(); const n = await pedirTexto('Renombrar campo', 'Nombre', c.nombre); if (n) { c.nombre = n; guardar(); refrescar(); } },
@@ -1499,10 +1505,12 @@ const A = {
     abrirPop(b, `<div class="op-g"><span class="eti">Serie del gráfico</span>${op('serieop', 'campo', esTodos() ? 'Promedio ponderado de todos' : 'Promedio ponderado del campo', 'cada pluviómetro pesa según su área', S.serie === 'campo')}${lista}</div>`);
   },
   serieop: b => { S.serie = b.dataset.v; cerrarPop(); renderEstad(); },
-  capas: b => abrirPop(b, `<div class="op-g"><span class="eti">Colorear según la lluvia del período</span>${op('capa', 'radio', 'Mapa de lluvia por radio', 'cada pluviómetro cubre su radio, con transición suave', S.capa === 'radio')}${op('capa', 'isoyetas', 'Isoyetas interpoladas', 'curvas de igual lluvia entre pluviómetros', S.capa === 'isoyetas')}${op('capa', 'sectores', 'Área de cada pluviómetro', 'polígonos por cercanía, recortados por lote', S.capa === 'sectores')}${op('capa', 'lotes', 'Promedio por lote', 'ponderado por la superficie de cada área', S.capa === 'lotes')}${op('capa', 'contorno', 'Sin color', 'solo contornos y pluviómetros', S.capa === 'contorno')}</div><div class="op-g"><span class="eti">Radio general de los pluviómetros</span><div class="chips pop-chips">${[1000, 2000, 3000, 5000, 8000, 12000].map(r => `<button type="button" data-act="radiodef" data-v="${r}" class="${DB.config.radio === r ? 'on' : ''}">${fkm(r)}</button>`).join('')}</div></div><div class="op-g"><span class="eti">Mostrar</span>${op('ver', 'lotes', 'Contornos de lotes', 'la división de lotes del KML', S.ver.lotes)}${op('ver', 'nombres', 'Nombres de lotes', '', S.ver.nombres)}${op('ver', 'kml', 'Perímetro y caminos del KML', 'si el archivo los trae', S.ver.kml)}</div><div class="op-g"><span class="eti">Mapa base</span>${op('base', 'mono', 'Satelital monocromático', 'gris neutro: resalta la escala de azules', S.base !== 'color')}${op('base', 'color', 'Satelital en color', '', S.base === 'color')}</div><div class="op-g"><span class="eti">Satélite (superpuesto)</span>${op('sat', 'none', 'Sin satélite', '', S.sat === 'none')}${op('sat', 'goes', 'Nubes · infrarrojo GOES', 'mismo satélite que usa el SMN, cada 10 min', S.sat === 'goes')}${op('sat', 'imerg', 'Lluvia estimada · NASA IMERG', 'precipitación estimada por satélite', S.sat === 'imerg')}</div><div class="pie-pop"><a class="lnk" href="https://www.smn.gob.ar/satelite" target="_blank" rel="noopener">Abrir el satélite del SMN</a></div>`),
-  capa: b => { S.capa = b.dataset.v; cerrarPop(); guardarUI(); refrescar(); },
+  centrar: () => { cerrarPop(); ajustar(); },
+  capas: b => { if (!esAdmin()) { toast('Solo un administrador puede cambiar las capas', 'err'); return; } A._capas(b); },
+  _capas: b => abrirPop(b, `<div class="op-g"><span class="eti">Colorear según la lluvia del período</span>${op('capa', 'radio', 'Mapa de lluvia por radio', 'cada pluviómetro cubre su radio, con transición suave', S.capa === 'radio')}${op('capa', 'isoyetas', 'Isoyetas interpoladas', 'curvas de igual lluvia entre pluviómetros', S.capa === 'isoyetas')}${op('capa', 'sectores', 'Área de cada pluviómetro', 'polígonos por cercanía, recortados por lote', S.capa === 'sectores')}${op('capa', 'lotes', 'Promedio por lote', 'ponderado por la superficie de cada área', S.capa === 'lotes')}${op('capa', 'contorno', 'Sin color', 'solo contornos y pluviómetros', S.capa === 'contorno')}</div><div class="op-g"><span class="eti">Radio general de los pluviómetros</span><div class="chips pop-chips">${[1000, 2000, 3000, 5000, 8000, 12000].map(r => `<button type="button" data-act="radiodef" data-v="${r}" class="${DB.config.radio === r ? 'on' : ''}">${fkm(r)}</button>`).join('')}</div></div><div class="op-g"><span class="eti">Mostrar</span>${op('ver', 'lotes', 'Contornos de lotes', 'la división de lotes del KML', S.ver.lotes)}${op('ver', 'nombres', 'Nombres de lotes', '', S.ver.nombres)}${op('ver', 'kml', 'Perímetro y caminos del KML', 'si el archivo los trae', S.ver.kml)}</div><div class="op-g"><span class="eti">Mapa base</span>${op('base', 'mono', 'Satelital monocromático', 'gris neutro: resalta la escala de azules', S.base !== 'color')}${op('base', 'color', 'Satelital en color', '', S.base === 'color')}</div><div class="op-g"><span class="eti">Satélite (superpuesto)</span>${op('sat', 'none', 'Sin satélite', '', S.sat === 'none')}${op('sat', 'goes', 'Nubes · infrarrojo GOES', 'mismo satélite que usa el SMN, cada 10 min', S.sat === 'goes')}${op('sat', 'imerg', 'Lluvia estimada · NASA IMERG', 'precipitación estimada por satélite', S.sat === 'imerg')}</div><div class="pie-pop"><a class="lnk" href="https://www.smn.gob.ar/satelite" target="_blank" rel="noopener">Abrir el satélite del SMN</a></div>`),
+  capa: b => { if (!esAdmin()) return; S.capa = b.dataset.v; cerrarPop(); guardarUI(); refrescar(); },
   base: b => { S.base = b.dataset.v; cerrarPop(); guardarUI(); aplicarBase(); },
-  radiodef: b => { DB.config.radio = +b.dataset.v; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); guardar(); refrescar(); },
+  radiodef: b => { if (!esAdmin()) return; DB.config.radio = +b.dataset.v; b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); guardar(); refrescar(); },
   radio: b => { const p = DB.pluvios.find(x => x.id === S.sel); if (!p) return; p.radio = radioOk(+b.dataset.v); guardar(); refrescar(); },
   radiootro: async () => {
     const p = DB.pluvios.find(x => x.id === S.sel); if (!p) return;
@@ -1536,6 +1544,7 @@ const A = {
   },
   verserie: b => { S.serie = b.dataset.v; renderEstad(); $('#estad').scrollIntoView({ behavior: 'smooth' }); },
   rkp: b => seleccionar(b.dataset.v),
+  pronostico: () => { S.verPron = !S.verPron; $('#clima').classList.toggle('ver-pron', S.verPron); pintarClima(); },
   rkmas: () => { S.rankTodos = !S.rankTodos; refrescar(); },
   area: () => iniciarArea(),
   areaauto: () => { const p = DB.pluvios.find(x => x.id === S.sel); if (p) { p.area = null; geoVer++; guardar(); refrescar(); } },
@@ -1551,7 +1560,8 @@ const A = {
   herrok: () => terminarArea(),
   herrno: () => { salirHerr(); refrescar(); },
   herrsalir: () => salirHerr(),
-  importar: () => { cerrarPop(); $('#fArchivo').click(); },
+  importar: () => { cerrarPop(); if (!esAdmin()) { toast('Solo un administrador puede importar', 'err'); return; } $('#fArchivo').click(); },
+  ajustes: b => { if (!esAdmin()) return; abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${op('importar', '', 'Importar KML o KMZ', 'agrega un campo con sus lotes')}</div><div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g"><span class="eti">Restaurar</span>${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>`); },
   exportar: b => abrirPop(b, `<div class="op-g"><span class="eti">Exportar</span>${op('csv', '', 'Registros de lluvia (CSV)', 'para Excel o Google Sheets')}${op('json', '', 'Copia de seguridad (JSON)', 'campos, pluviómetros y registros')}</div><div class="op-g">${op('importar', '', 'Restaurar una copia…', 'elegí el archivo JSON')}</div>`),
   pass: () => { cerrarPop(); cambiarClave(); },
   usuario: b => {
@@ -1591,7 +1601,7 @@ const A = {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const f = A[b.dataset.act]; if (!f) return;
-  const esAnclaPop = ['alertas', 'climaDe', 'pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
+  const esAnclaPop = ['ajustes', 'alertas', 'climaDe', 'pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
   if (esAnclaPop && popAnchor === b && !$('#pop').hidden) { cerrarPop(); return; }
   e.preventDefault(); f(b, e);
 });

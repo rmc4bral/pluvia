@@ -94,7 +94,8 @@ a{color:var(--acc);text-decoration:none}
 .clima{flex:none;display:flex;align-items:stretch;min-height:0;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;scrollbar-width:none}
 .clima::-webkit-scrollbar{display:none}
 .clima>div{position:relative;overflow:hidden;isolation:isolate;display:flex;align-items:center;gap:12px;padding:8px 16px;flex:none;scroll-snap-align:start}
-.clima>div+div{border-left:1px solid var(--line)}
+.clima>div+div,.clima>button+div{border-left:1px solid var(--line)}
+.c-pron-btn{display:none}
 .c-cargando{color:var(--mut)}
 .wx{width:30px;height:30px}
 .c-loc{min-width:200px}
@@ -519,6 +520,24 @@ body.v3-max{overflow:hidden}
   .marca small,.btn-t span,.ver,.nueva i,.usr-n,.usr .chd{display:none}
   .sync span{display:none}
   .clima>div{padding:8px 12px}
+  /* clima en el celular: ubicación, clima actual y viento; el pronóstico es opcional */
+  .clima{display:grid;grid-template-columns:minmax(0,1fr);overflow:visible;scroll-snap-type:none}
+  .clima>div{border-left:0!important;min-width:0}
+  .clima>div+div,.clima>button+div{border-top:1px solid var(--line)}
+  .c-loc{padding:4px 6px!important}
+  .c-ubi{min-height:52px}
+  .c-now{min-width:0;padding-right:96px!important;min-height:84px}
+  .c-viento{justify-content:space-between}
+  .v-datos{flex:1;min-width:0}
+  .c-det,.c-sem{display:none!important}
+  .clima.ver-pron .c-det{display:grid!important}
+  .clima.ver-pron .c-sem{display:flex!important;overflow-x:auto;scrollbar-width:none;justify-content:flex-start;gap:4px!important}
+  .clima.ver-pron .c-sem::-webkit-scrollbar{display:none}
+  .c-pron-btn{display:flex;align-items:center;justify-content:center;gap:6px;order:9;height:38px;border-top:1px solid var(--line);color:var(--acc);font-size:var(--f1)}
+  .c-pron-btn svg{width:14px;height:14px}
+  .c-pron-btn svg.arriba{transform:rotate(180deg)}
+  .clima.ver-pron .c-det,.clima.ver-pron .c-sem{order:10}
+  .clima.ver-pron .c-sem{order:11}
   #mapaWrap{flex:none;height:68dvh;min-height:400px}
   .ov-tl{top:8px;left:8px;max-width:calc(100% - 64px);flex-wrap:wrap}
   .ov-tl .sep{display:none}

@@ -1,4 +1,4 @@
 {
-  "version": "1.29",
-  "notas": "Elegí de dónde ver el clima: este equipo o cualquier campo cargado."
+  "version": "1.30",
+  "notas": "Alertas meteorológicas del SMN y de 4 modelos globales, con notificaciones."
 }

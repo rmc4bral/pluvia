@@ -1,4 +1,4 @@
-# Pluvia v1.29 · Registro de lluvias
+# Pluvia v1.30 · Registro de lluvias
 
 ## Archivos
 - `index.html`, `style.css`, `app.js`: la aplicación.
@@ -32,3 +32,10 @@ Botón del cubo en la barra del mapa. El relieve sale de AWS Terrain Tiles (form
 
 ## Acceso
 Pantalla de ingreso «rodma.dev». Los usuarios se guardan en `datos/usuarios.json` del servidor (contraseñas cifradas), nunca en el repositorio. El primer usuario se crea con un código de activación de un solo uso; en `api.php` solo está su huella SHA-256.
+
+## Alertas meteorológicas
+
+- **SMN (oficial):** alertas del Sistema de Alerta Temprana y avisos a muy corto plazo, del feed CAP del SMN (licencia CC BY 4.0). El servidor lee el feed cada 10 minutos, guarda cada aviso en `datos/cap/` y avisa solo si el polígono de la alerta cubre un campo o el equipo.
+- **Modelos:** ECMWF, GFS, ICON y GEM vía Open-Meteo, próximas 48 h. Se avisa cuando al menos 2 de los 4 superan el umbral.
+- **Umbrales (región pampeana):** ráfagas 65 / 90 / 120 km/h; viento 50 / 75 / 100 km/h; lluvia 30 / 60 mm en 12 h y 100 mm en 24 h; tormenta con granizo o ráfagas de 90 km/h = naranja; helada 0 / -3 / -6 °C; calor 38 / 40 / 42 °C.
+- **Notificaciones:** con la app abierta o en segundo plano (service worker `sw.js`). En el celular se pide la ubicación al abrir y el permiso de notificaciones con el primer toque.

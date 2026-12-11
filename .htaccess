@@ -1,6 +1,7 @@
 # Pluvia · rodma.dev — reglas de seguridad del sitio
 Options -Indexes
 DirectoryIndex index.html
+AddType application/manifest+json .webmanifest
 <IfModule LiteSpeed>
   CacheLookup off
 </IfModule>

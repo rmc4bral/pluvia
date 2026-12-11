@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.29 · rodma.dev
+ * Pluvia v1.30 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -8,6 +8,7 @@
  * - Bloqueo de 15 min tras 5 intentos fallidos por dirección IP.
  * - Toda escritura exige sesión y la cabecera X-Pluvia (protección contra envíos desde otros sitios).
  * - El primer usuario se crea con un código de activación de un solo uso (aquí solo su huella SHA-256).
+ * - Alertas oficiales del SMN (feed CAP, CC BY 4.0) filtradas por las coordenadas de los campos.
  */
 declare(strict_types=1);
 
@@ -217,6 +218,144 @@ if (in_array($accion, ['usuarios', 'crearUsuario', 'borrarUsuario'], true)) {
         salir(200, ['ok' => true]);
     }
     salir(400, ['error' => 'Acción no válida']);
+}
+
+/* ---------- alertas oficiales del SMN (feed CAP 1.2, licencia CC BY 4.0) ---------- */
+const SMN_FEEDS = ['https://ssl.smn.gob.ar/CAP/AR.php', 'https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml'];
+const CAP_NS = 'urn:oasis:names:tc:emergency:cap:1.2';
+const CAP_DIR = CARPETA . '/cap';
+
+function smn_feeds(): array {
+    $e = getenv('PLUVIA_SMN_FEEDS');
+    return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
+}
+function traer(string $url, int $limite = 2000000): ?string {
+    $ua = 'Pluvia/1.30 (registro de lluvias; +https://pluvia.acopia.app)';
+    if (function_exists('curl_init')) {
+        $c = curl_init($url);
+        curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 8, CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_USERAGENT => $ua, CURLOPT_HTTPHEADER => ['Accept: application/xml, text/xml'], CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
+        $b = curl_exec($c); $cod = (int)curl_getinfo($c, CURLINFO_RESPONSE_CODE); curl_close($c);
+        return ($b !== false && $cod === 200 && strlen((string)$b) <= $limite) ? (string)$b : null;
+    }
+    $ctx = stream_context_create(['http' => ['timeout' => 8, 'user_agent' => $ua, 'follow_location' => 0, 'ignore_errors' => true]]);
+    $b = @file_get_contents($url, false, $ctx, 0, $limite + 1);
+    $cod = isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m) ? (int)$m[1] : 0;
+    return ($b !== false && $cod === 200 && strlen($b) <= $limite) ? $b : null;
+}
+function xml_seguro(string $t): ?SimpleXMLElement {
+    if (stripos($t, '<!DOCTYPE') !== false || stripos($t, '<!ENTITY') !== false) return null;
+    $prev = libxml_use_internal_errors(true);
+    $x = simplexml_load_string($t, 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOCDATA);
+    libxml_clear_errors(); libxml_use_internal_errors($prev);
+    return $x === false ? null : $x;
+}
+function mismo_origen(string $a, string $b): bool {
+    $pa = parse_url($a); $pb = parse_url($b);
+    return ($pa['scheme'] ?? '') === ($pb['scheme'] ?? '') && ($pa['host'] ?? '') === ($pb['host'] ?? '') && ($pa['port'] ?? null) === ($pb['port'] ?? null);
+}
+/* nivel de alerta: parámetro de color si lo trae; si no, la severidad CAP */
+function nivel_cap(SimpleXMLElement $info): string {
+    foreach ($info->parameter as $p) {
+        $n = strtolower((string)$p->valueName); $v = strtolower((string)$p->value);
+        if (strpos($n, 'awareness') !== false || strpos($n, 'color') !== false || strpos($n, 'nivel') !== false) {
+            foreach (['rojo' => ['red', 'rojo'], 'naranja' => ['orange', 'naranja'], 'amarillo' => ['yellow', 'amarillo']] as $k => $ps)
+                foreach ($ps as $q) if (strpos($v, $q) !== false) return $k;
+        }
+    }
+    $sev = (string)$info->severity;
+    return ['Extreme' => 'rojo', 'Severe' => 'naranja', 'Moderate' => 'amarillo'][$sev] ?? 'info';
+}
+function leer_cap(string $t, string $url, string $tipo): array {
+    $x = xml_seguro($t); if ($x === null) return [];
+    $a = $x->getName() === 'alert' && count($x->children(CAP_NS)) ? $x->children(CAP_NS) : $x->children();
+    if ((string)$a->status !== 'Actual' || (string)$a->msgType === 'Cancel') return [];
+    $out = [];
+    foreach ($a->info as $info) {
+        $areas = [];
+        foreach ($info->area as $ar) {
+            $polis = [];
+            foreach ($ar->polygon as $pg) {
+                $pts = [];
+                foreach (preg_split('/\s+/', trim((string)$pg)) as $par) {
+                    $c = explode(',', $par);
+                    if (count($c) >= 2 && is_numeric($c[0]) && is_numeric($c[1])) $pts[] = [(float)$c[0], (float)$c[1]];
+                }
+                if (count($pts) >= 3) $polis[] = $pts;
+            }
+            $areas[] = ['desc' => (string)$ar->areaDesc, 'polis' => $polis];
+        }
+        $out[] = [
+            'id' => (string)$a->identifier ?: md5($url), 'tipo' => $tipo, 'evento' => (string)$info->event,
+            'nivel' => nivel_cap($info), 'severidad' => (string)$info->severity, 'urgencia' => (string)$info->urgency,
+            'titular' => (string)$info->headline, 'descripcion' => mb_substr((string)$info->description, 0, 1200),
+            'instruccion' => mb_substr((string)$info->instruction, 0, 800), 'web' => (string)$info->web,
+            'emitida' => (string)$a->sent, 'desde' => (string)($info->onset ?: $info->effective ?: $a->sent), 'hasta' => (string)$info->expires,
+            'areas' => $areas, 'fuente' => $url,
+        ];
+    }
+    return $out;
+}
+function dentro_poli(float $lat, float $lng, array $p): bool {
+    $c = false; $n = count($p);
+    for ($i = 0, $j = $n - 1; $i < $n; $j = $i++) {
+        [$yi, $xi] = $p[$i]; [$yj, $xj] = $p[$j];
+        if ((($yi > $lat) !== ($yj > $lat)) && ($lng < ($xj - $xi) * ($lat - $yi) / (($yj - $yi) ?: 1e-12) + $xi)) $c = !$c;
+    }
+    return $c;
+}
+/* lee los feeds (cada 10 min) y los documentos CAP nuevos; respeta el límite del SMN de 200 pedidos cada 10 min */
+function alertas_smn(): array {
+    if (!is_dir(CAP_DIR)) @mkdir(CAP_DIR, 0750, true);
+    $fp = fopen(CAP_DIR . '/.lock', 'c'); if ($fp) flock($fp, LOCK_EX);
+    $todas = []; $ok = true; $pedidos = 0;
+    foreach (smn_feeds() as $feed) {
+        $tipo = stripos($feed, 'avisocorto') !== false || stripos($feed, 'acp') !== false ? 'acp' : 'alerta';
+        $cache = CAP_DIR . '/rss-' . md5($feed) . '.xml';
+        $rss = (file_exists($cache) && filemtime($cache) > time() - 600) ? (string)file_get_contents($cache) : null;
+        if ($rss === null) {
+            $rss = traer($feed); $pedidos++;
+            if ($rss !== null) file_put_contents($cache, $rss, LOCK_EX);
+            elseif (file_exists($cache) && filemtime($cache) > time() - 3600) $rss = (string)file_get_contents($cache);
+            else { $ok = false; continue; }
+        }
+        $x = xml_seguro($rss); if ($x === null || !isset($x->channel)) { $ok = false; continue; }
+        foreach ($x->channel->item as $it) {
+            $link = trim((string)($it->link ?: $it->guid));
+            if ($link === '' || !mismo_origen($link, $feed)) continue;
+            $doc = CAP_DIR . '/cap-' . md5($link) . '.json';
+            if (file_exists($doc)) { $j = json_decode((string)file_get_contents($doc), true); if (is_array($j)) { $todas = array_merge($todas, $j); continue; } }
+            if ($pedidos >= 150) { $ok = false; continue; }
+            $t = traer($link, 1500000); $pedidos++;
+            if ($t === null) { $ok = false; continue; }
+            $j = leer_cap($t, $link, $tipo);
+            file_put_contents($doc, json_encode($j, JSON_UNESCAPED_UNICODE), LOCK_EX);
+            $todas = array_merge($todas, $j);
+        }
+    }
+    foreach (glob(CAP_DIR . '/cap-*.json') ?: [] as $f) if (filemtime($f) < time() - 3 * 86400) @unlink($f);
+    if ($fp) { flock($fp, LOCK_UN); fclose($fp); }
+    $ahora = time();
+    $todas = array_values(array_filter($todas, fn($a) => !$a['hasta'] || strtotime($a['hasta']) === false || strtotime($a['hasta']) > $ahora));
+    return [$todas, $ok];
+}
+
+if ($accion === 'alertas' && $metodo === 'POST') {
+    $pts = array_slice((array)(cuerpo()['puntos'] ?? []), 0, 40);
+    [$todas, $ok] = alertas_smn();
+    $res = [];
+    foreach ($todas as $a) {
+        $afect = []; $zona = '';
+        foreach ($pts as $p) {
+            $lat = (float)($p['lat'] ?? 999); $lng = (float)($p['lng'] ?? 999);
+            if (abs($lat) > 90 || abs($lng) > 180) continue;
+            foreach ($a['areas'] as $ar) foreach ($ar['polis'] as $pg) if (dentro_poli($lat, $lng, $pg)) { $afect[] = (string)($p['id'] ?? ''); $zona = $zona ?: $ar['desc']; continue 3; }
+        }
+        if (!$afect) continue;
+        unset($a['areas']); $a['zona'] = $zona; $a['puntos'] = array_values(array_unique($afect));
+        $res[] = $a;
+    }
+    salir(200, ['disponible' => $ok, 'alertas' => $res, 'leidas' => count($todas), 'hora' => date('c')]);
 }
 
 if ($accion === 'leer' && $metodo === 'GET') {

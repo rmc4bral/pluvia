@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.29';
+const VERSION = '1.30';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1244,6 +1244,7 @@ function buscarYo() {
     const nueva = { lat: p.coords.latitude, lng: p.coords.longitude };
     const movio = !YO.pos || distM([YO.pos.lng, YO.pos.lat], [nueva.lng, nueva.lat]) > 500;
     YO.pos = nueva; YO.estado = 'ok'; S.geo = nueva; pintarYo();
+    if (movio) setTimeout(revisarAlertas, 800);
     if (climaDe() === 'yo' && (movio || !CL.pos || CL.pos.fuente !== 'equipo')) clima();
     if (movio || !YO.lugar) {
       try {
@@ -1582,7 +1583,7 @@ const A = {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   const f = A[b.dataset.act]; if (!f) return;
-  const esAnclaPop = ['climaDe', 'pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
+  const esAnclaPop = ['alertas', 'climaDe', 'pcal', 'campos', 'serie', 'capas', 'exportar', 'fcal', 'usuario'].includes(b.dataset.act);
   if (esAnclaPop && popAnchor === b && !$('#pop').hidden) { cerrarPop(); return; }
   e.preventDefault(); f(b, e);
 });
@@ -1788,6 +1789,224 @@ function refrescar() {
   if (V3.abierta && window.Vista3D && window.Vista3D.abierta()) { window.Vista3D.actualizar(datos3D()); const t = $('.v3d-tit span'); if (t) t.textContent = `${esTodos() ? 'Todos los campos' : (campo() ? campo().nombre : '')} · ${etiquetaPeriodo()}`; }
 }
 
+/* ================= Pluvia · alertas meteorológicas y notificaciones · rodma.dev
+ *
+ * Fuentes:
+ *  1. SMN — alertas oficiales y avisos a muy corto plazo (feed CAP, CC BY 4.0), leídos por api.php
+ *     y filtrados por el polígono de cada alerta contra las coordenadas de los campos y del equipo.
+ *  2. Consenso de 4 modelos globales vía Open-Meteo: ECMWF (Europa), GFS (NOAA, EE. UU.),
+ *     ICON (DWD, Alemania) y GEM (Canadá). Se avisa cuando al menos 2 superan el umbral.
+ *
+ * Umbrales basados en el Sistema de Alerta Temprana del SMN para la región pampeana.
+ */
+
+const UMBRALES = {
+  rafagas: { nombre: 'Ráfagas', unidad: 'km/h', niveles: [65, 90, 120] },
+  viento: { nombre: 'Viento fuerte', unidad: 'km/h', niveles: [50, 75, 100] },
+  lluvia: { nombre: 'Lluvias intensas', unidad: 'mm en 12 h', niveles: [30, 60, 100] },
+  tormenta: { nombre: 'Tormentas eléctricas', unidad: '', niveles: [] },
+  granizo: { nombre: 'Granizo', unidad: '', niveles: [] },
+  helada: { nombre: 'Helada', unidad: '°C', niveles: [0, -3, -6] },
+  calor: { nombre: 'Calor extremo', unidad: '°C', niveles: [38, 40, 42] }
+};
+const NIVELES = ['', 'amarillo', 'naranja', 'rojo'];
+const MODELOS = [['ecmwf_ifs025', 'ECMWF'], ['gfs_seamless', 'GFS'], ['icon_seamless', 'ICON'], ['gem_seamless', 'GEM']];
+const AL = { lista: [], smnOk: null, ts: 0, cargando: false, error: '' };
+const LS_AVISADAS = 'pluvia.alertasAvisadas';
+const CADA_ALERTAS = 10 * 60e3;
+
+/* ---------- puntos a vigilar: cada campo (centro de sus lotes) y este equipo ---------- */
+function puntosAlerta() {
+  const pts = DB.campos.filter(c => c.lotes.length || pluvs(c).length).map(c => ({ id: c.id, nombre: c.nombre, ...centroCampos([c]) }));
+  if (YO.pos) pts.push({ id: 'yo', nombre: YO.lugar ? `este equipo (${YO.lugar})` : 'este equipo', lat: YO.pos.lat, lng: YO.pos.lng });
+  return pts;
+}
+
+/* ---------- modelos: nivel por fenómeno y modelo, luego consenso ---------- */
+function nivelDe(v, niveles, abajo) {
+  let n = 0;
+  niveles.forEach((u, i) => { if (abajo ? v <= u : v >= u) n = i + 1; });
+  return n;
+}
+function evaluarModelo(h, suf, desde, hasta) {
+  const g = k => h[k + suf] || h[k] || [];
+  const t = h.time, gus = g('wind_gusts_10m'), vie = g('wind_speed_10m'), pr = g('precipitation'), wc = g('weather_code'), te = g('temperature_2m');
+  const r = {};
+  const marcar = (k, nivel, valor, i) => { if (nivel > 0 && (!r[k] || nivel > r[k].nivel || (nivel === r[k].nivel && (k === 'helada' ? valor < r[k].valor : valor > r[k].valor)))) r[k] = { nivel, valor, hora: r[k] && r[k].nivel === nivel ? r[k].hora : t[i] }; };
+  for (let i = desde; i < hasta; i++) {
+    if (gus[i] != null) marcar('rafagas', nivelDe(gus[i], UMBRALES.rafagas.niveles), gus[i], i);
+    if (vie[i] != null) marcar('viento', nivelDe(vie[i], UMBRALES.viento.niveles), vie[i], i);
+    if (te[i] != null) { marcar('helada', nivelDe(te[i], UMBRALES.helada.niveles, true), te[i], i); marcar('calor', nivelDe(te[i], UMBRALES.calor.niveles), te[i], i); }
+    if (wc[i] === 95) marcar('tormenta', gus[i] >= 90 ? 2 : 1, wc[i], i);
+    if (wc[i] === 96 || wc[i] === 99) { marcar('granizo', wc[i] === 99 ? 3 : 2, wc[i], i); marcar('tormenta', 2, wc[i], i); }
+    let s12 = 0, s24 = 0;
+    for (let j = i; j < Math.min(i + 24, pr.length); j++) { const v = pr[j] || 0; if (j < i + 12) s12 += v; s24 += v; }
+    const nl = s24 >= UMBRALES.lluvia.niveles[2] ? 3 : nivelDe(s12, UMBRALES.lluvia.niveles.slice(0, 2));
+    marcar('lluvia', nl, nl === 3 ? s24 : s12, i);
+  }
+  return r;
+}
+function consenso(porModelo) {
+  const disp = porModelo.filter(Boolean), min = Math.min(2, disp.length);
+  const out = [];
+  Object.keys(UMBRALES).forEach(k => {
+    for (let n = 3; n >= 1; n--) {
+      const de = MODELOS.filter((_, i) => porModelo[i] && porModelo[i][k] && porModelo[i][k].nivel >= n);
+      if (de.length >= min && min > 0) {
+        const vals = MODELOS.map((_, i) => porModelo[i] && porModelo[i][k]).filter(x => x && x.nivel >= n);
+        const horas = vals.map(x => x.hora).sort();
+        const valores = vals.map(x => x.valor).sort((a, b) => a - b);
+        out.push({ k, nivel: n, cuantos: de.length, total: disp.length, modelos: de.map(m => m[1]), valor: valores[Math.floor(valores.length / 2)], hora: horas[0] });
+        break;
+      }
+    }
+  });
+  return out;
+}
+async function alertasModelos(pts) {
+  if (!pts.length) return [];
+  const vars = 'wind_gusts_10m,wind_speed_10m,precipitation,weather_code,temperature_2m';
+  const u = `https://api.open-meteo.com/v1/forecast?latitude=${pts.map(p => p.lat.toFixed(4)).join(',')}&longitude=${pts.map(p => p.lng.toFixed(4)).join(',')}&hourly=${vars}&models=${MODELOS.map(m => m[0]).join(',')}&forecast_hours=48&past_hours=0&timezone=auto&wind_speed_unit=kmh`;
+  const r = await fetch(u, { cache: 'no-store' });
+  if (!r.ok) throw new Error('modelos');
+  let j = await r.json(); if (!Array.isArray(j)) j = [j];
+  const res = [];
+  j.forEach((loc, pi) => {
+    const p = pts[pi], h = loc && loc.hourly; if (!p || !h || !h.time) return;
+    const ahora = Date.now(), i0 = Math.max(0, h.time.findIndex(t => new Date(t).getTime() >= ahora - 3600e3));
+    const porModelo = MODELOS.map(([m]) => {
+      const tiene = Object.keys(h).some(k => k.endsWith('_' + m) && (h[k] || []).some(v => v != null));
+      return tiene ? evaluarModelo(h, '_' + m, i0, Math.min(h.time.length, i0 + 48)) : null;
+    });
+    if (!porModelo.some(Boolean) && h.wind_gusts_10m) porModelo[0] = evaluarModelo(h, '', i0, Math.min(h.time.length, i0 + 48));
+    consenso(porModelo).forEach(c => res.push({
+      id: `mod|${p.id}|${c.k}|${c.nivel}|${String(c.hora).slice(0, 10)}`, fuente: 'modelos', tipo: c.k, evento: UMBRALES[c.k].nombre, nivel: NIVELES[c.nivel],
+      puntos: [p.id], lugar: p.nombre, lat: p.lat, lng: p.lng, desde: c.hora, valor: c.valor, cuantos: c.cuantos, total: c.total, modelos: c.modelos
+    }));
+  });
+  return res;
+}
+
+/* ---------- SMN oficial, vía el servidor ---------- */
+async function alertasSMN(pts) {
+  if (!servidor || !pts.length) { AL.smnOk = null; return []; }
+  try {
+    const r = await api('alertas', { puntos: pts.map(p => ({ id: p.id, lat: +p.lat.toFixed(5), lng: +p.lng.toFixed(5) })) });
+    if (!r.ok) throw new Error();
+    const j = await r.json(); AL.smnOk = !!j.disponible;
+    return (j.alertas || []).map(a => { const p0 = pts.find(p => p.id === a.puntos[0]) || {}; return { ...a, id: 'smn|' + a.id, fuente: 'smn', lugar: a.puntos.map(id => (pts.find(p => p.id === id) || {}).nombre).filter(Boolean).join(', '), lat: p0.lat, lng: p0.lng }; });
+  } catch (e) { AL.smnOk = false; return []; }
+}
+
+/* ---------- ciclo de revisión ---------- */
+const PESO = { rojo: 3, naranja: 2, amarillo: 1, info: 0 };
+async function revisarAlertas() {
+  if (AL.cargando || !DB) return; AL.cargando = true;
+  const pts = puntosAlerta();
+  try {
+    const [smn, mod] = await Promise.all([alertasSMN(pts), alertasModelos(pts).catch(() => { AL.error = 'modelos'; return []; })]);
+    AL.lista = [...smn, ...mod].sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0) || (a.fuente === 'smn' ? -1 : 1));
+    AL.ts = Date.now();
+    pintarCampana(); avisar();
+    if (!$('#pop').hidden && popAnchor && popAnchor.id === 'alertBtn') panelAlertas(popAnchor, true);
+  } finally { AL.cargando = false; }
+}
+
+/* ---------- campana en la barra superior ---------- */
+function pintarCampana() {
+  let b = $('#alertBtn');
+  if (!b) {
+    b = document.createElement('button');
+    b.id = 'alertBtn'; b.className = 'btn-t alerta-btn tip-b'; b.dataset.act = 'alertas'; b.setAttribute('aria-label', 'Alertas meteorológicas');
+    const top = $('.top-der'); top.insertBefore(b, top.firstChild);
+  }
+  const act = AL.lista.filter(a => a.nivel !== 'info'), max = act.reduce((m, a) => Math.max(m, PESO[a.nivel] || 0), 0);
+  b.className = 'btn-t alerta-btn tip-b' + (max ? ' n-' + NIVELES[max] : '');
+  b.dataset.tip = act.length ? `${act.length} alerta${act.length > 1 ? 's' : ''} meteorológica${act.length > 1 ? 's' : ''}` : 'Sin alertas meteorológicas';
+  b.innerHTML = `<svg><use href="#i-bell"/></svg>${act.length ? `<i class="al-n num">${act.length}</i>` : ''}`;
+}
+const fHora = t => { if (!t) return ''; const d = new Date(t); if (isNaN(d)) return ''; const hoy = new Date(); const dd = d.toDateString() === hoy.toDateString() ? 'hoy' : d.toDateString() === new Date(hoy.getTime() + 864e5).toDateString() ? 'mañana' : cap(D3[d.getDay()]) + ' ' + d.getDate(); return `${dd} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const linkWindy = (lat, lng) => `https://www.windy.com/?${lat.toFixed(3)},${lng.toFixed(3)},9`;
+function itemAlerta(a) {
+  const u = UMBRALES[a.tipo];
+  const valor = a.fuente === 'modelos' && u && u.unidad ? ` · ${Math.round(a.valor)} ${u.unidad}` : '';
+  const cuando = a.fuente === 'smn' ? (a.hasta ? `hasta ${fHora(a.hasta)}` : '') : `desde ${fHora(a.desde)}`;
+  const fuente = a.fuente === 'smn' ? (a.tipo === 'acp' ? 'SMN · aviso a muy corto plazo' : 'SMN · alerta oficial') : `Modelos: ${a.cuantos} de ${a.total} (${a.modelos.join(', ')})`;
+  const det = a.fuente === 'smn' ? esc(a.descripcion || a.titular || '').slice(0, 260) : '';
+  return `<div class="al-it n-${a.nivel}"><i class="al-bar"></i><div><b>${esc(a.evento ? cap(a.evento.toLowerCase()) : 'Alerta')} <em>${esc(a.nivel === 'info' ? 'informativa' : a.nivel)}</em></b><small>${esc(a.lugar || '')}${valor} · ${esc(cuando)}</small>${det ? `<p>${det}${(a.descripcion || '').length > 260 ? '…' : ''}</p>` : ''}<span class="al-pie"><span>${esc(fuente)}</span>${a.lat != null ? `<a href="${linkWindy(a.lat, a.lng)}" target="_blank" rel="noopener">Windy</a>` : ''}${a.fuente === 'smn' ? '<a href="https://www.smn.gob.ar/alertas" target="_blank" rel="noopener">SMN</a>' : ''}</span></div></div>`;
+}
+function estadoNotif() {
+  if (!('Notification' in window)) return { txt: 'Este navegador no admite notificaciones', act: '' };
+  if (Notification.permission === 'granted') return { txt: 'Notificaciones activadas', act: '' };
+  if (Notification.permission === 'denied') return { txt: 'Notificaciones bloqueadas en el navegador', act: '' };
+  return { txt: 'Recibí un aviso cuando haya una alerta', act: '<button class="btn-s" data-act="alertaNotif">Activar notificaciones</button>' };
+}
+function panelAlertas(b, refrescando) {
+  const n = estadoNotif(), act = AL.lista;
+  const cab = `<div class="al-cab"><span class="eti">Alertas · próximas 48 h</span><small>${AL.ts ? `Revisado ${fHora(AL.ts)}` : 'Revisando…'}${AL.smnOk === false ? ' · SMN sin respuesta' : ''}</small></div>`;
+  const lista = act.length ? `<div class="al-lista">${act.map(itemAlerta).join('')}</div>` : `<p class="al-vacia">${AL.ts ? 'Sin alertas para tus campos ni para este equipo.' : 'Buscando alertas…'}</p>`;
+  const pie = `<div class="al-not"><svg><use href="#i-bell"/></svg><span>${n.txt}</span>${n.act}</div><p class="al-fuentes">Fuentes: SMN (alertas oficiales y avisos a muy corto plazo) y consenso de los modelos ECMWF, GFS, ICON y GEM. Umbrales del SMN para la región pampeana.</p>`;
+  const html = `<div class="al-pan">${cab}${lista}${pie}</div>`;
+  if (refrescando) { $('#pop').innerHTML = html; posPop(); } else abrirPop(b, html);
+}
+
+/* ---------- notificaciones ---------- */
+let swReg = null;
+function registrarSW() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  navigator.serviceWorker.register('sw.js').then(r => { swReg = r; }).catch(() => { });
+}
+function avisadas() { try { const o = JSON.parse(localStorage.getItem(LS_AVISADAS) || '{}'); const lim = Date.now() - 3 * 864e5; Object.keys(o).forEach(k => { if (o[k] < lim) delete o[k]; }); return o; } catch (e) { return {}; } }
+async function notificar(titulo, cuerpo, tag) {
+  const op = { body: cuerpo, tag, icon: 'icono-180.png', badge: 'icono-64.png', renotify: false, data: { url: location.href } };
+  try { const r = swReg || (navigator.serviceWorker && await navigator.serviceWorker.getRegistration()); if (r && r.showNotification) { await r.showNotification(titulo, op); return true; } } catch (e) { /* sigue con la API directa */ }
+  try { new Notification(titulo, op); return true; } catch (e) { return false; }
+}
+async function avisar() {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const ya = avisadas();
+  for (const a of AL.lista) {
+    if (!PESO[a.nivel]) continue;
+    const k = a.id + '|' + a.nivel;
+    if (ya[k]) continue;
+    const titulo = `Alerta ${a.nivel} · ${a.evento ? cap(a.evento.toLowerCase()) : 'clima'}`;
+    const cuerpo = `${a.lugar ? cap(a.lugar) : ''}${a.fuente === 'smn' ? (a.hasta ? ` · hasta ${fHora(a.hasta)}` : '') + ' · SMN' : ` · desde ${fHora(a.desde)} · ${a.cuantos} de ${a.total} modelos`}`;
+    if (await notificar(titulo, cuerpo, k)) ya[k] = Date.now();
+  }
+  try { localStorage.setItem(LS_AVISADAS, JSON.stringify(ya)); } catch (e) { /* sin almacenamiento */ }
+}
+async function pedirNotif() {
+  if (!('Notification' in window)) return 'no';
+  if (Notification.permission !== 'default') return Notification.permission;
+  let p = 'default';
+  try { p = await Notification.requestPermission(); } catch (e) { /* navegador antiguo */ }
+  if (p === 'granted') { toast('Notificaciones de alertas activadas', 'ok'); avisar(); }
+  return p;
+}
+/* en el celular: pide la ubicación al abrir y las notificaciones con el primer toque (los navegadores lo exigen) */
+const esCelular = () => window.matchMedia('(pointer:coarse)').matches || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+function permisosCelular() {
+  if (!esCelular()) return;
+  if (navigator.geolocation && YO.estado !== 'ok' && YO.estado !== 'denegado') buscarYo();
+  if ('Notification' in window && Notification.permission === 'default') {
+    const una = () => { document.removeEventListener('pointerup', una, true); pedirNotif(); };
+    document.addEventListener('pointerup', una, true);
+  }
+}
+
+Object.assign(A, {
+  alertas: b => panelAlertas(b),
+  alertaNotif: async () => { await pedirNotif(); if (popAnchor) panelAlertas(popAnchor, true); }
+});
+
+function iniciarAlertas() {
+  registrarSW(); pintarCampana(); permisosCelular();
+  setTimeout(revisarAlertas, 1500);
+  setInterval(revisarAlertas, CADA_ALERTAS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - AL.ts > CADA_ALERTAS) revisarAlertas(); });
+}
+window.__alertas = { AL, revisarAlertas, consenso, evaluarModelo, UMBRALES };
+
 async function iniciar() {
   if (!window.L || !window.turf) {
     document.body.insertAdjacentHTML('afterbegin', '<p style="padding:16px;color:#ff6b6b">No se pudieron cargar las librerías del mapa. Revisá la conexión a internet y recargá.</p>');
@@ -1808,6 +2027,7 @@ async function iniciar() {
   refrescar(); ajustar(); capaSatelite(); clima();
   setTimeout(() => buscarVersion(false), 2500);
   avisoGithub(); recibirDeGithub(); botonUsuario(); iniciarYo();
+  iniciarAlertas();
   new ResizeObserver(() => dibujarGraf(false)).observe($('#graf'));
   window.__pluvia = { V3, VERSION, buscarVersion, DB: () => DB, S, mapa: () => map, sectores, campo, camposVis, promC, promG, rangoS, leerKML, aplicarKML, refrescar };
 }

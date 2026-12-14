@@ -1,4 +1,4 @@
 {
-  "version": "1.40",
-  "notas": "Estadísticas nuevas: lluvia acumulada día a día, una curva por pluviómetro y comparación con el período anterior."
+  "version": "1.41",
+  "notas": "Gráfico de lluvia con puntos y valores, al estilo del modelo: período actual y comparación."
 }

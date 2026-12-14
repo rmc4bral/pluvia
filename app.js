@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.40';
+const VERSION = '1.41';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -1023,7 +1023,8 @@ function renderEstad(anim = true) {
   const cs = camposVis(), todosPs = cs.flatMap(x => pluvs(x)), nomG = esTodos() ? 'Todos los campos' : (cs[0] ? cs[0].nombre : '');
   if (!S.cmp) S.cmp = 'prev';
   $('#pCtl').innerHTML = htmlPeriodo();
-  $('#gCmp').innerHTML = `<span class="eti">Comparar con</span>${[['prev', 'Período anterior'], ['anio', 'Año anterior'], ['no', 'Nada']].map(([k, t]) => `<button data-act="gcmp" data-v="${k}" class="${S.cmp === k ? 'on' : ''}">${k === 'prev' ? rangoCmpNombre() : t}</button>`).join('')}`;
+  if (S.periodo.tipo === 'anio' && S.cmp === 'anio') S.cmp = 'prev';
+  $('#gCmp').innerHTML = `<span class="eti">Comparar con</span>${[['prev', 'Período anterior'], ['anio', 'Año anterior'], ['no', 'Nada']].filter(([k]) => !(k === 'anio' && S.periodo.tipo === 'anio')).map(([k, t]) => `<button data-act="gcmp" data-v="${k}" class="${S.cmp === k ? 'on' : ''}">${k === 'prev' ? rangoCmpNombre() : t}</button>`).join('')}`;
   $('#gSub').textContent = `${nomG} · ${etiquetaPeriodo()}`;
   $('#campoEst span').textContent = nomG;
   if (!cs.length) { G = { cub: [], modo: 'lineas', series: [] }; dibujarGraf(false); $('#kpis').innerHTML = ''; $('#rank').innerHTML = ''; $('#gLey').innerHTML = ''; return; }
@@ -1124,44 +1125,48 @@ function dibujarGraf(anim) {
   if (G.modo === 'dia') return dibujarDia(s, W, H, chico, anim);
   const cub = G.cub || [], n = cub.length;
   if (!n || !G.series.length) { s.innerHTML = `<text class="g-vac" x="${W / 2}" y="${H / 2}" text-anchor="middle">No hay pluviómetros en este campo</text>`; return; }
-  const tira = chico ? 44 : 56, m = { l: chico ? 30 : 38, r: chico ? 46 : 64, t: 16, b: 26 };
-  const iw = W - m.l - m.r, ihT = H - m.t - m.b - tira - 18, y0 = m.t + ihT, yT = H - m.b - tira, yTb = H - m.b;
+  // estilo de líneas con puntos: valores sobre los puntos del período, debajo los de la comparación
+  const m = { l: chico ? 14 : 22, r: chico ? 30 : 44, t: 34, b: 34 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b, y0 = m.t + ih;
   const fin = s2 => s2.cum[Math.min(G.hasta, s2.cum.length - 1)] || 0;
-  const visibles = G.series.filter(x => !(S.gFoco && x.id !== 'pri' && x.id !== S.gFoco && esTodos()));
-  const cmax = niceMax(Math.max(1, ...visibles.map(fin), G.comp ? Math.max(...G.comp.cum, 0) : 0));
-  const bw = iw / n, X = i => m.l + bw * i + bw / 2, Y = v => y0 - v / cmax * ihT;
-  let h = `<defs><linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4cb4ff" stop-opacity=".28"/><stop offset="1" stop-color="#4cb4ff" stop-opacity="0"/></linearGradient></defs>`;
-  for (let i = 0; i <= 3; i++) { const v = cmax * i / 3, yy = Y(v).toFixed(1); h += `<line class="${i ? 'grid' : 'base'}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text class="g-y" x="${m.l - 8}" y="${+yy + 4}" text-anchor="end">${fmm(v)}</text>`; }
-  // comparación (punteada, detrás)
+  const cmax = niceMax(Math.max(1, ...G.series.map(fin), G.comp ? Math.max(...G.comp.cum, 0) : 0)) * 1.04;
+  const bw = iw / n, X = i => m.l + bw * i + bw / 2, Y = v => y0 - v / cmax * (ih - 8);
+  const recta = pts => pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('');
+  const pri = G.series[0], hasta = G.hasta, pocos = n <= 16;
+  // qué puntos llevan valor: todos si son pocos; si no, los días con lluvia y el último
+  const conEt = (v, cum, i, ult) => pocos || i === ult || (v[i] || 0) > 0;
+  let h = `<defs><linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".09"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient></defs>`;
+  h += `<line class="base" x1="${m.l - 8}" x2="${W - m.r + 8}" y1="${y0}" y2="${y0}"/>`;
+  // líneas verticales desde los puntos del período hasta la base
+  for (let i = 0; i <= hasta; i++) if (conEt(pri.v, pri.cum, i, hasta)) h += `<line class="g-drop" x1="${X(i).toFixed(1)}" x2="${X(i).toFixed(1)}" y1="${Y(Math.max(pri.cum[i], G.comp && i < G.comp.cum.length ? G.comp.cum[i] : 0)).toFixed(1)}" y2="${y0}"/>`;
+  // comparación: línea fina gris con puntos huecos y valores debajo
   if (G.comp) {
-    const pts = G.comp.cum.slice(0, n).map((v, i) => [X(i), Y(v)]);
-    h += `<path class="g-cmp" d="${curva(pts)}" pathLength="1"/>`;
-    const u = pts[pts.length - 1]; if (u) h += `<text class="g-fin cmp" x="${(W - m.r + 8).toFixed(1)}" y="${(u[1] + 4).toFixed(1)}">${fmm(G.comp.cum[pts.length - 1])}</text>`;
+    const cc = G.comp.cum.slice(0, n), pts = cc.map((v, i) => [X(i), Y(v)]), ult = cc.length - 1;
+    h += `<path class="g-cmp" d="${recta(pts)}" pathLength="1"/>`;
+    pts.forEach((p, i) => { if (!conEt(G.comp.v, cc, i, ult)) return; h += `<circle class="g-ph" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${chico ? 3 : 3.6}"/>`; if (cc[i] > 0 && y0 - p[1] > 22) h += `<text class="g-lc" x="${p[0].toFixed(1)}" y="${(p[1] + 17).toFixed(1)}" text-anchor="middle">${fmm(cc[i])}</text>`; });
   }
-  // curvas: primero los pluviómetros, arriba la principal
-  const orden = [...G.series.filter(x => x.id !== 'pri'), G.series[0]];
-  const finales = [];
-  orden.forEach((x, k) => {
-    const pts = x.cum.slice(0, G.hasta + 1).map((v, i) => [X(i), Y(v)]), d = curva(pts);
-    const dim = S.gFoco && x.id !== 'pri' && x.id !== S.gFoco ? ' dim' : '', foco = S.gFoco === x.id ? ' foco' : '';
-    if (x.area) h += `<path class="g-area" d="${d}L${pts[pts.length - 1][0].toFixed(1)} ${y0}L${pts[0][0].toFixed(1)} ${y0}Z"/>`;
-    h += `<path class="g-lin${x.id === 'pri' ? ' pri' : ''}${dim}${foco}" d="${d}" pathLength="1" style="--c:${x.col};--w:${x.ancho};--d:${Math.min(k * 60, 480)}ms"/>`;
+  // pluviómetros (al filtrar un campo): líneas finas de color, sin valores
+  G.series.slice(1).forEach((x, k) => {
+    const pts = x.cum.slice(0, hasta + 1).map((v, i) => [X(i), Y(v)]);
+    const dim = S.gFoco && x.id !== S.gFoco ? ' dim' : '', foco = S.gFoco === x.id ? ' foco' : '';
+    h += `<path class="g-lin${dim}${foco}" d="${recta(pts)}" pathLength="1" style="--c:${x.col};--w:${foco ? 2.4 : 1.4};--d:${Math.min(k * 50, 400)}ms"/>`;
     const u = pts[pts.length - 1];
-    h += `<circle class="g-pt${dim}" cx="${u[0].toFixed(1)}" cy="${u[1].toFixed(1)}" r="${x.id === 'pri' ? 4 : 3}" style="--c:${x.col}"/>`;
-    if (x.id === 'pri' || foco || G.series.length <= 4) finales.push({ x: u[0], y: u[1], t: fmm(fin(x)), c: x.col, pri: x.id === 'pri' });
+    h += `<circle class="g-pt${dim}" cx="${u[0].toFixed(1)}" cy="${u[1].toFixed(1)}" r="2.6" style="--c:${x.col}"/>`;
+    if (foco) h += `<text class="g-fin" x="${(u[0] + 8).toFixed(1)}" y="${(u[1] + 4).toFixed(1)}" style="--c:${x.col}">${fmm(fin(x))}</text>`;
   });
-  // etiquetas al final de las curvas, sin superponerse
-  finales.sort((p, q) => p.y - q.y).forEach((f, i, arr) => { if (i && f.y - arr[i - 1].y < 14) f.y = arr[i - 1].y + 14; });
-  finales.forEach(f => { h += `<text class="g-fin${f.pri ? ' pri' : ''}" x="${(Math.min(f.x, W - m.r) + 9).toFixed(1)}" y="${(f.y + 4).toFixed(1)}" style="--c:${f.c}">${f.t}</text>`; });
-  // tira inferior: lluvia de cada día (o mes) del promedio
-  const pri = G.series[0], vmax = niceMax(Math.max(.1, ...pri.v)), bwi = Math.max(1.5, Math.min(bw * .56, 22));
-  h += `<line class="base" x1="${m.l}" x2="${W - m.r}" y1="${yTb}" y2="${yTb}"/><text class="g-y" x="${m.l - 8}" y="${yT + 9}" text-anchor="end">${fmm(vmax)}</text><text class="g-tira" x="${W - m.r + 8}" y="${yT + 9}">${G.mensual ? 'por mes' : 'por día'}</text>`;
-  pri.v.forEach((v, i) => { if (v > 0) { const bh = Math.max(1.5, v / vmax * (tira - 4)); h += `<rect class="bar" data-i="${i}" x="${(X(i) - bwi / 2).toFixed(1)}" y="${(yTb - bh).toFixed(1)}" width="${bwi.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" style="--d:${Math.min(i * 10, 360)}ms"/>`; if (v >= .5 && bw >= 18) h += `<text class="g-bv" x="${X(i).toFixed(1)}" y="${(yTb - bh - 4).toFixed(1)}" text-anchor="middle">${fmm(v)}</text>`; } });
-  const paso = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / (chico ? 30 : 42)))));
-  cub.forEach((c, i) => { if (i % paso === 0 || i === n - 1 && n <= 12) h += `<text class="g-x" x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(c.corto)}</text>`; });
-  h += `<line class="g-cruz" x1="0" x2="0" y1="${m.t}" y2="${yTb}" visibility="hidden"/>`;
-  cub.forEach((c, i) => { h += `<rect class="hit" data-i="${i}" x="${(m.l + bw * i).toFixed(1)}" y="${m.t}" width="${bw.toFixed(1)}" height="${yTb - m.t}"/>`; });
-  G.geo = { m, bw, X, Y, y0, yTb };
+  // período: área suave, línea blanca, puntos rellenos y valores arriba
+  const pp = pri.cum.slice(0, hasta + 1).map((v, i) => [X(i), Y(v)]);
+  h += `<path class="g-area" d="${recta(pp)}L${pp[pp.length - 1][0].toFixed(1)} ${y0}L${pp[0][0].toFixed(1)} ${y0}Z"/>`;
+  h += `<path class="g-lin pri" d="${recta(pp)}" pathLength="1" style="--c:var(--ink);--w:2"/>`;
+  const marc = []; pp.forEach((p, i) => { if (conEt(pri.v, pri.cum, i, hasta)) marc.push(i); });
+  const etq = marc.filter((i, k) => k === marc.length - 1 || pp[marc[k + 1]][0] - pp[i][0] >= 34 || Math.abs(pp[marc[k + 1]][1] - pp[i][1]) >= 16);
+  marc.forEach(i => { const p = pp[i]; h += `<circle class="g-pf" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${chico ? 3.4 : 4.2}" style="--d:${Math.min(i * 18, 700)}ms"/>`; });
+  etq.forEach(i => { const p = pp[i]; if (pri.cum[i] > 0 || i === hasta) h += `<text class="g-lp" x="${p[0].toFixed(1)}" y="${(p[1] - 11).toFixed(1)}" text-anchor="middle" style="--d:${Math.min(i * 18, 700)}ms">${fmm(pri.cum[i])}</text>`; });
+  const paso = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / (chico ? 28 : 40)))));
+  cub.forEach((c, i) => { if (i % paso === 0 || (pocos && i === n - 1)) h += `<text class="g-x" x="${X(i).toFixed(1)}" y="${H - 10}" text-anchor="middle">${esc(G.mensual ? c.corto.toLowerCase() : c.corto)}</text>`; });
+  h += `<line class="g-cruz" x1="0" x2="0" y1="${m.t - 10}" y2="${y0}" visibility="hidden"/>`;
+  cub.forEach((c, i) => { h += `<rect class="hit" data-i="${i}" x="${(m.l + bw * i).toFixed(1)}" y="${m.t - 20}" width="${bw.toFixed(1)}" height="${y0 - m.t + 20}"/>`; });
+  G.geo = { m, bw, X, Y, y0 };
   s.innerHTML = h;
   if (anim) { s.getBoundingClientRect(); requestAnimationFrame(() => s.classList.add('vis')); } else s.classList.add('vis');
 }

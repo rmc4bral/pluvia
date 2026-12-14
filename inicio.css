@@ -128,11 +128,6 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .i-datos svg{width:14px;height:14px;color:rgba(238,242,246,.7)}
 .i-datos b{font-size:15px;font-weight:500}
 .i-datos small{color:rgba(238,242,246,.66);font-size:11px}
-.i-dias{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:12px}
-.i-dias div{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:var(--f1)}
-.i-dias svg.wx{width:26px;height:26px}
-.i-dias small{color:rgba(238,242,246,.66)}
-.i-dias .ll{color:var(--acc)}
 
 .i-prox{flex:none;padding:14px}
 .i-prox .cab{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -156,6 +151,19 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .verif:empty{display:none}
 .verif svg{width:14px;height:14px;color:var(--acc);margin-top:1px}
 .verif b{color:var(--ink);font-weight:500}
+.i-semana{flex:none;padding:14px 14px 8px}
+.i-semana .cab{margin-bottom:4px}.i-semana .cab b{font-size:var(--f2);font-weight:500}
+.i-semana .dia{display:grid;grid-template-columns:40px 26px 32px 30px minmax(36px,1fr) 30px 58px;align-items:center;gap:6px;height:36px;font-size:var(--f2)}
+.i-semana .dia+.dia{border-top:1px solid var(--line)}
+.i-semana .dia svg.wx{width:24px;height:24px}
+.i-semana .nd{font-weight:500}
+.i-semana .pr{color:var(--acc);font-size:11px;font-weight:600}
+.i-semana .mn{color:var(--mut);text-align:right}
+.i-semana .mx{font-weight:500}
+.i-semana .rg{position:relative;height:5px;border-radius:3px;background:rgba(255,255,255,.08)}
+.i-semana .rg i{position:absolute;top:0;bottom:0;border-radius:3px}
+.i-semana .mm{color:var(--acc);font-size:var(--f1);text-align:right;white-space:nowrap}
+.i-semana .rf{display:none}
 .i-alertas{flex:none;padding:14px 14px 10px}
 .i-alertas .cab{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
 .i-alertas .cab b{font-size:var(--f2);font-weight:500}
@@ -242,3 +250,6 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
   .i-btn-t{padding:0 10px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.i-anim{pointer-events:none}
+.i-calor-prev{pointer-events:none}

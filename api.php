@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.48 · rodma.dev
+ * Pluvia v1.49 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.48 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.49 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -370,9 +370,9 @@ if ($accion === 'climaPais' && $metodo === 'GET') {
             'latitude' => implode(',', array_map(fn($p) => $p['lat'], $pts)),
             'longitude' => implode(',', array_map(fn($p) => $p['lng'], $pts)),
             'current' => 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cape,is_day',
-            'hourly' => 'temperature_2m,precipitation,precipitation_probability,weather_code,wind_gusts_10m,wind_direction_10m',
+            'hourly' => 'temperature_2m,precipitation,precipitation_probability,weather_code,wind_gusts_10m,wind_direction_10m,wind_speed_10m',
             'daily' => 'weather_code,precipitation_sum,precipitation_probability_max,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max',
-            'forecast_days' => 3, 'forecast_hours' => 48, 'timezone' => 'America/Argentina/Buenos_Aires', 'wind_speed_unit' => 'kmh',
+            'forecast_days' => 7, 'forecast_hours' => 48, 'timezone' => 'America/Argentina/Buenos_Aires', 'wind_speed_unit' => 'kmh',
         ]);
         $t = traer(url_meteo() . '?' . $q, 12000000, 25);
         $j = $t ? json_decode($t, true) : null;
@@ -390,8 +390,8 @@ if ($accion === 'climaPais' && $metodo === 'GET') {
                 'wc' => $c['weather_code'] ?? 0, 'v' => $c['wind_speed_10m'] ?? 0, 'r' => $c['wind_gusts_10m'] ?? 0, 'dir' => $c['wind_direction_10m'] ?? 0,
                 'cape' => $c['cape'] ?? 0, 'dia' => $c['is_day'] ?? 1,
                 'd' => array_map(null, $dd['weather_code'] ?? [], $dd['precipitation_sum'] ?? [], $dd['precipitation_probability_max'] ?? [], $dd['temperature_2m_max'] ?? [], $dd['temperature_2m_min'] ?? [], $dd['wind_gusts_10m_max'] ?? []),
-                // por hora, 48 h: temperatura, lluvia, probabilidad, código, ráfagas y dirección
-                'hs' => [$r1($hh['temperature_2m'] ?? []), $r1($hh['precipitation'] ?? []), $r0($hh['precipitation_probability'] ?? []), $r0($hh['weather_code'] ?? []), $r0($hh['wind_gusts_10m'] ?? []), $r0($hh['wind_direction_10m'] ?? [])]];
+                // por hora, 48 h: temperatura, lluvia, probabilidad, código, ráfagas, dirección y velocidad del viento
+                'hs' => [$r1($hh['temperature_2m'] ?? []), $r1($hh['precipitation'] ?? []), $r0($hh['precipitation_probability'] ?? []), $r0($hh['weather_code'] ?? []), $r0($hh['wind_gusts_10m'] ?? []), $r0($hh['wind_direction_10m'] ?? []), $r0($hh['wind_speed_10m'] ?? [])]];
         }
         return $out ? ['hora' => date('c'), 'horas' => $horas, 'puntos' => $out] : null;
     });

@@ -47,7 +47,7 @@ const granizo = p => { const c = p.hs && p.hs[3]; if (c) { const i = c.findIndex
 /* ---------- estado ---------- */
 const S = { capa: 'lluvia', sel: { tipo: 'pais', id: 'pais' }, yo: null, yoProv: null, t: 0, est: true };
 let H0 = 0, OBS = [], gEst, CONF = {};
-let PROV = null,  CLIMA = { puntos: [], horas: [] }, ALERTAS = [], map, capaCalor, gProv, gAl, gEtq, gYo, capaSat, mascara;
+let PROV = null, capaAnim = null,  CLIMA = { puntos: [], horas: [] }, ALERTAS = [], map, capaCalor, gProv, gAl, gEtq, gYo, mascara;
 
 /* ---------- utilidades de color ---------- */
 function hexRgba(c) {
@@ -80,10 +80,18 @@ function idw(lat, lng, pts, val) {
 
 /* ---------- capa de calor recortada a la Argentina ---------- */
 const CapaCalor = L.Layer.extend({
-  onAdd(m) { this._m = m; this._c = L.DomUtil.create('canvas', 'i-calor leaflet-zoom-hide'); this._c.style.opacity = .78; m.getPanes().overlayPane.appendChild(this._c); m.on('moveend zoomend resize', this.dibujar, this); this.dibujar(); },
-  onRemove(m) { m.off('moveend zoomend resize', this.dibujar, this); this._c.remove(); },
-  dibujar() {
+  onAdd(m) { this._m = m; this._c = L.DomUtil.create('canvas', 'i-calor leaflet-zoom-hide'); this._c.style.opacity = .78; this._v = L.DomUtil.create('canvas', 'i-calor-prev leaflet-zoom-hide'); m.getPanes().overlayPane.appendChild(this._c); m.getPanes().overlayPane.appendChild(this._v); m.on('moveend zoomend resize', this.mover, this); this.dibujar(); },
+  onRemove(m) { m.off('moveend zoomend resize', this.mover, this); this._c.remove(); this._v.remove(); },
+  mover() { this.dibujar(false); },
+  dibujar(fundir = true) {
     const m = this._m, c = this._c, sz = m.getSize(), cp = capaDe(S.capa);
+    // la imagen anterior queda encima y se desvanece: el paso entre horas se ve como una secuencia
+    const v = this._v;
+    if (fundir && c.width && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      v.width = c.width; v.height = c.height; v.getContext('2d').drawImage(c, 0, 0);
+      L.DomUtil.setPosition(v, L.DomUtil.getPosition(c));
+      v.style.transition = 'none'; v.style.opacity = .78; void v.offsetWidth; v.style.transition = 'opacity .55s ease'; v.style.opacity = 0;
+    } else { v.width = 0; }
     L.DomUtil.setPosition(c, m.containerPointToLayerPoint([0, 0]));
     c.width = sz.x; c.height = sz.y;
     const ctx = c.getContext('2d'); ctx.clearRect(0, 0, sz.x, sz.y);
@@ -105,6 +113,114 @@ const CapaCalor = L.Layer.extend({
   }
 });
 const anillos = f => f.geometry.type === 'Polygon' ? [f.geometry.coordinates[0]] : f.geometry.coordinates.map(p => p[0]);
+
+/* ---------- animación sobre el mapa ----------
+   Viento: partículas que siguen la dirección y la velocidad (también, suaves, sobre temperatura y humedad).
+   Lluvia: gotas que caen donde llueve, más densas cuanto más mm/h. Tormentas: lluvia y destellos de rayos. */
+const CapaAnim = L.Layer.extend({
+  onAdd(m) {
+    this._m = m; this._c = L.DomUtil.create('canvas', 'i-anim leaflet-zoom-hide'); m.getPanes().overlayPane.appendChild(this._c);
+    m.on('movestart zoomstart', this.ocultar, this); m.on('moveend zoomend resize', this.campo, this);
+    this._vis = () => { if (document.hidden) this.parar(); else this.iniciar(); }; document.addEventListener('visibilitychange', this._vis);
+    this.campo();
+  },
+  onRemove(m) { this.parar(); m.off('movestart zoomstart', this.ocultar, this); m.off('moveend zoomend resize', this.campo, this); document.removeEventListener('visibilitychange', this._vis); this._c.remove(); },
+  modo() { return { viento: 'viento', temp: 'suave', hum: 'suave', lluvia: 'lluvia', torm: 'torm' }[S.capa] || null; },
+  ocultar() { this._c.style.opacity = 0; },
+  parar() { if (this._raf) cancelAnimationFrame(this._raf); this._raf = 0; },
+  iniciar() { if (!this._raf && this._modo && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) { this._t = performance.now(); this._raf = requestAnimationFrame(this.paso.bind(this)); } },
+  /* campo en una grilla de 24 px: viento (u, v en km/h), lluvia mm/h y tormenta */
+  campo() {
+    const m = this._m, c = this._c, sz = m.getSize();
+    this.parar(); this._modo = this.modo();
+    L.DomUtil.setPosition(c, m.containerPointToLayerPoint([0, 0])); c.width = sz.x; c.height = sz.y; c.style.opacity = 1;
+    this.n = 0;
+    if (!this._modo || !CLIMA.puntos.length || !PROV) return;
+    const G = 24, gw = Math.ceil(sz.x / G) + 1, gh = Math.ceil(sz.y / G) + 1, U = new Float32Array(gw * gh), V = new Float32Array(gw * gh), R = new Float32Array(gw * gh), T = new Uint8Array(gw * gh);
+    const clip = new Path2D();
+    PROV.features.forEach(f => anillos(f).forEach(r => r.forEach((q, i) => { const p = m.latLngToContainerPoint([q[1], q[0]]); i ? clip.lineTo(p.x, p.y) : clip.moveTo(p.x, p.y); })));
+    const ctx = c.getContext('2d'), lluvias = [], torms = [];
+    const vel = p => ahora() ? p.v : (hv(p, 6) ?? p.v), dir = p => ahora() ? p.dir : (hv(p, 5) ?? p.dir);
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+      const k = y * gw + x, px = x * G, py = y * G;
+      if (!ctx.isPointInPath(clip, px, py)) continue;
+      const ll = m.containerPointToLatLng([px, py]);
+      if (this._modo === 'lluvia' || this._modo === 'torm') {
+        R[k] = idw(ll.lat, ll.lng, CLIMA.puntos, p => hv(p, 1) ?? (ahora() ? p.pp : 0)) || 0;
+        if (R[k] >= 0.1) lluvias.push(k);
+        if (this._modo === 'torm') { const tv = idw(ll.lat, ll.lng, CLIMA.puntos, capaDe('torm').val); if (tv >= 1.6) { T[k] = 1; torms.push(k); } }
+      } else {
+        // la dirección meteorológica indica de dónde viene el viento: se mueve hacia el lado opuesto
+        const u = idw(ll.lat, ll.lng, CLIMA.puntos, p => -vel(p) * Math.sin(dir(p) * Math.PI / 180)), v = idw(ll.lat, ll.lng, CLIMA.puntos, p => -vel(p) * Math.cos(dir(p) * Math.PI / 180));
+        U[k] = u || 0; V[k] = v || 0;
+      }
+    }
+    Object.assign(this, { G, gw, gh, U, V, R, T, clip, lluvias, torms, sz });
+    const cant = this._modo === 'viento' ? Math.min(2600, sz.x * sz.y / 380) : this._modo === 'suave' ? Math.min(1100, sz.x * sz.y / 900) : Math.min(1800, lluvias.length * 9);
+    this.parts = [...Array(Math.round(cant))].map(() => this.nueva({}));
+    this.n = this.parts.length; this.flash = [];
+    ctx.clearRect(0, 0, sz.x, sz.y);
+    this.iniciar();
+  },
+  nueva(p) {
+    const { sz } = this;
+    if (this._modo === 'lluvia' || this._modo === 'torm') {
+      if (!this.lluvias.length) { p.x = -99; p.vida = 1e9; return p; }
+      // las celdas con más lluvia reciben más gotas
+      let k = this.lluvias[Math.floor(Math.random() * this.lluvias.length)];
+      for (let i = 0; i < 2; i++) { const o = this.lluvias[Math.floor(Math.random() * this.lluvias.length)]; if (this.R[o] > this.R[k]) k = o; }
+      p.x = (k % this.gw) * this.G + (Math.random() - .5) * this.G; p.y = Math.floor(k / this.gw) * this.G + (Math.random() - .5) * this.G - 10;
+      p.mm = this.R[k]; p.vida = 14 + Math.random() * 16; p.edad = 0; return p;
+    }
+    p.x = Math.random() * sz.x; p.y = Math.random() * sz.y; p.edad = 0; p.vida = 40 + Math.random() * 70; return p;
+  },
+  viento(x, y) {
+    const { G, gw, gh, U, V } = this, fx = x / G, fy = y / G, x0 = Math.floor(fx), y0 = Math.floor(fy);
+    if (x0 < 0 || y0 < 0 || x0 >= gw - 1 || y0 >= gh - 1) return null;
+    const a = y0 * gw + x0, tx = fx - x0, ty = fy - y0, mix = (A) => (A[a] * (1 - tx) + A[a + 1] * tx) * (1 - ty) + (A[a + gw] * (1 - tx) + A[a + gw + 1] * tx) * ty;
+    return [mix(U), mix(V)];
+  },
+  paso(ahoraT) {
+    const c = this._c, ctx = c.getContext('2d'), { sz } = this, dt = Math.min(2.5, (ahoraT - this._t) / 16.7); this._t = ahoraT;
+    if (this._modo === 'viento' || this._modo === 'suave') {
+      // estela: se borra de a poco lo dibujado antes
+      ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = `rgba(0,0,0,${this._modo === 'viento' ? .9 : .86})`; ctx.fillRect(0, 0, sz.x, sz.y);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.save(); ctx.clip(this.clip);
+      ctx.lineWidth = this._modo === 'viento' ? 1.3 : 1; ctx.strokeStyle = this._modo === 'viento' ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.42)';
+      ctx.beginPath();
+      for (const p of this.parts) {
+        const w = this.viento(p.x, p.y); p.edad += dt;
+        if (!w || p.edad > p.vida) { this.nueva(p); continue; }
+        const k = 0.045 * dt, nx = p.x + w[0] * k, ny = p.y - w[1] * k;
+        ctx.moveTo(p.x, p.y); ctx.lineTo(nx, ny); p.x = nx; p.y = ny;
+      }
+      ctx.stroke(); ctx.restore();
+    } else {
+      ctx.clearRect(0, 0, sz.x, sz.y);
+      ctx.save(); ctx.clip(this.clip);
+      ctx.lineWidth = 1.2; ctx.lineCap = 'round';
+      for (const p of this.parts) {
+        p.edad += dt; if (p.edad > p.vida) { this.nueva(p); continue; }
+        const vy = 3.2 + Math.min(4, p.mm / 3); p.x -= .9 * dt; p.y += vy * dt;
+        const a = Math.min(1, p.edad / 4, (p.vida - p.edad) / 4) * Math.min(.95, .45 + p.mm / 12);
+        ctx.strokeStyle = `rgba(205,232,255,${a.toFixed(2)})`; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 2.2, p.y - 6 - Math.min(6, p.mm)); ctx.stroke();
+      }
+      if (this._modo === 'torm' && this.torms.length) {
+        if (Math.random() < .045 * dt) { const k = this.torms[Math.floor(Math.random() * this.torms.length)]; this.flash.push({ x: (k % this.gw) * this.G, y: Math.floor(k / this.gw) * this.G, e: 0 }); }
+        this.flash = this.flash.filter(f => (f.e += dt) < 14);
+        for (const f of this.flash) {
+          const a = f.e < 2 ? 1 : f.e < 4 ? .35 : f.e < 6 ? .8 : Math.max(0, 1 - (f.e - 6) / 8);
+          const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 46); g.addColorStop(0, `rgba(255,246,200,${(.75 * a).toFixed(2)})`); g.addColorStop(1, 'rgba(255,246,200,0)');
+          ctx.fillStyle = g; ctx.fillRect(f.x - 46, f.y - 46, 92, 92);
+        }
+      }
+      ctx.restore();
+    }
+    this.cuadros = (this.cuadros || 0) + 1;
+    this._raf = requestAnimationFrame(this.paso.bind(this));
+  }
+});
 
 /* ---------- mapa ---------- */
 function iniciarMapa() {
@@ -241,7 +357,6 @@ function pintarAhora() {
   if (['lluvia', 'llovizna', 'tormenta'].includes(k)) { const n = k === 'llovizna' ? 18 : 34; for (let i = 0; i < n; i++) fx += `<i class="gota" style="--x:${(Math.random() * 110 - 5).toFixed(1)}%;--l:${(10 + Math.random() * 14).toFixed(0)}px;--t:${(.6 + Math.random() * .6).toFixed(2)}s;--r:-${(Math.random() * 2).toFixed(2)}s;--o:${(.3 + Math.random() * .5).toFixed(2)};--dx:-${(p.v / 3).toFixed(0)}px"></i>`; }
   if (k === 'tormenta') fx += '<i class="rayo"></i>';
   if (k === 'sol' && dia) fx += '<i class="sol"></i>';
-  const dias = (p.d || []).slice(0, 3).map((d, i) => { const f = new Date(); f.setDate(f.getDate() + i); return `<div><small>${i ? cap(DIAS[f.getDay()]) : 'Hoy'}</small>${icoWx(d[0])}<b class="num">${n0(d[3])}° <small>${n0(d[4])}°</small></b>${d[1] >= .1 ? `<span class="ll num">${n1(d[1])} mm</span>` : ''}</div>`; }).join('');
   el.innerHTML = `<div class="fx">${fx}<i class="velo"></i></div>
     <div class="i-lugar"><svg><use href="#${S.sel.yo ? 'i-loc' : 'i-pin'}"/></svg>${esc(nombreSel())}${sub ? ' · ' + esc(sub) : ''}</div>
     <div class="i-temp"><b class="num">${n0(p.t)}°</b><span><strong>${esc(wx(p.wc)[0])}</strong><small>Sensación ${n0(p.st)}° · Máx ${n0(p.d[0]?.[3])}° Mín ${n0(p.d[0]?.[4])}°</small></span></div>
@@ -251,8 +366,23 @@ function pintarAhora() {
       <div><svg><use href="#i-hum"/></svg><b class="num">${n0(hum)}%</b><small>humedad</small></div>
       <div><svg><use href="#i-bolt"/></svg><b class="num">${n0(max(x => x.cape || 0))}</b><small>J/kg CAPE</small></div>
     </div>
-    <div class="i-dias">${dias}</div>`;
-  pintarProx(p);
+`;
+  pintarProx(p); pintarSemana(p);
+}
+
+/* ---------- pronóstico extendido: 7 días ---------- */
+function pintarSemana(p) {
+  const el = $('#semana'); if (!el) return;
+  const d = (p && p.d || []).slice(0, 7); if (!d.length) { el.innerHTML = ''; return; }
+  const lo = Math.min(...d.map(x => x[4])), hi = Math.max(...d.map(x => x[3])), rango = Math.max(1, hi - lo);
+  const esc0 = capaDe('temp').esc, col = v => `rgb(${colorEn(esc0, v).slice(0, 3).map(Math.round).join(',')})`;
+  const base = new Date(((CLIMA.horas && CLIMA.horas[H0]) || new Date().toISOString().slice(0, 13)) .slice(0, 10) + 'T12:00:00');
+  el.innerHTML = `<div class="cab"><b>Próximos 7 días</b></div>` + d.map((x, i) => {
+    const f = new Date(base.getTime() + i * 864e5), a = (x[4] - lo) / rango * 100, b = (x[3] - lo) / rango * 100;
+    return `<div class="dia${x[0] >= 95 ? ' ts' : ''}"><span class="nd">${i ? cap(DIAS[f.getDay()]) : 'Hoy'}</span>${icoWx(x[0])}<span class="pr num">${x[2] >= 20 ? x[2] + '%' : ''}</span>
+      <span class="mn num">${n0(x[4])}°</span><span class="rg"><i style="left:${a.toFixed(1)}%;right:${(100 - b).toFixed(1)}%;background:linear-gradient(90deg,${col(x[4])},${col(x[3])})"></i></span><span class="mx num">${n0(x[3])}°</span>
+      <span class="mm num">${x[1] >= 0.1 ? n1(x[1]) + ' mm' : ''}</span><span class="rf num" title="Ráfaga máxima">${x[5] >= 50 ? n0(x[5]) + ' km/h' : ''}</span></div>`;
+  }).join('');
 }
 
 /* ---------- próximas 24 h, confianza entre modelos y verificación con aeropuertos ---------- */
@@ -378,13 +508,35 @@ function aplicarCapa() {
   const c = capaDe(S.capa);
   if (c.fija && S.t) { S.t = 0; pararPlay(); }
   pintarCapas(); pintarLeyenda(); pintarTiempo();
-  if (capaSat) { map.removeLayer(capaSat); capaSat = null; }
-  if (S.capa === 'sat') {
-    const t = new Date(Date.now() - 40 * 60e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 10) * 10, 0, 0);
-    capaSat = L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png`, { pane: 'sat', maxNativeZoom: 7, opacity: .7 }).addTo(map);
-  }
+  satelite(S.capa === 'sat');
   if (capaCalor) capaCalor.dibujar();
+  if (capaAnim) capaAnim.campo();
   pintarEtiquetas(); pintarEstaciones();
+}
+
+/* ---------- satélite: secuencia de las últimas 2 h (GOES-East, NASA GIBS, cada 20 min) ---------- */
+let satCuadros = [], satTimer = null, satI = 0;
+function satelite(on) {
+  clearInterval(satTimer); satTimer = null;
+  satCuadros.forEach(c => map.removeLayer(c.capa)); satCuadros = [];
+  if (!on) return;
+  const fin = new Date(Date.now() - 40 * 60e3); fin.setUTCMinutes(Math.floor(fin.getUTCMinutes() / 10) * 10, 0, 0);
+  for (let k = 6; k >= 0; k--) {
+    const t = new Date(fin.getTime() - k * 20 * 60e3);
+    const capa = L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png`, { pane: 'sat', maxNativeZoom: 7, opacity: k ? 0 : .72, className: 'sat-cuadro' }).addTo(map);
+    satCuadros.push({ capa, t });
+  }
+  satI = satCuadros.length - 1; marcaSat();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  satTimer = setInterval(() => {
+    satCuadros[satI].capa.setOpacity(0);
+    satI = (satI + 1) % satCuadros.length; satCuadros[satI].capa.setOpacity(.72); marcaSat();
+  }, 700);
+}
+function marcaSat() {
+  const c = satCuadros[satI]; if (!c) return;
+  const ult = satI === satCuadros.length - 1, hora = c.t.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' });
+  const el = $('#leyenda b'); if (el) el.innerHTML = `Satélite GOES-East · infrarrojo <small class="num">${hora}${ult ? ' · última' : ''}</small>`;
 }
 
 /* ---------- línea de tiempo: ahora y las próximas horas ---------- */
@@ -415,6 +567,7 @@ function irHora(t) {
   if (t === S.t && capaCalor) return;
   S.t = t; pintarCapas(); pintarLeyenda(); pintarTiempo();
   if (capaCalor) capaCalor.dibujar();
+  if (capaAnim) capaAnim.campo();
   pintarEtiquetas(); pintarEstaciones();
 }
 function pararPlay() { if (tPlay) { clearInterval(tPlay); tPlay = null; } if ($('#tPlay use')) $('#tPlay use').setAttribute('href', '#i-play'); }
@@ -609,11 +762,12 @@ async function iniciar() {
   leerUrl();
   dibujarProvincias();
   capaCalor = new CapaCalor(); capaCalor.addTo(map);
+  capaAnim = new CapaAnim(); capaAnim.addTo(map);
   elegir(S.sel, S.sel.tipo !== 'pais');
   await refrescar();
   ubicar(false);
   setInterval(refrescar, 15 * 60e3);
-  window.__inicio = { S, elegir, irHora, OBS: () => OBS, verificacion, prox: () => prox24(puntoRef()), CONF: () => CONF, compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
+  window.__inicio = { anim: () => capaAnim, S, elegir, irHora, OBS: () => OBS, verificacion, prox: () => prox24(puntoRef()), CONF: () => CONF, compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
 }
 iniciar();
 })();

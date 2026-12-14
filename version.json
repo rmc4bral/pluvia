@@ -1,4 +1,4 @@
 {
-  "version": "1.44",
-  "notas": "La burbuja del mapa muestra siempre la fecha debajo de los mm."
+  "version": "1.45",
+  "notas": "Burbuja del mapa más compacta: los MM en negrita y la fecha como 14 Dic."
 }

@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.44';
+const VERSION = '1.45';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -752,6 +752,7 @@ function puntoInterior(f) {
   return turf.booleanPointInPolygon(c, f) ? c : turf.pointOnFeature(f);
 }
 /* último registro de cada pluviómetro, si se cargó en las últimas 24 h o es de hoy (burbuja de info rápida en el mapa) */
+const fDiaMes = f => { const d = parse(f); return `${d.getDate()} ${cap(M3[d.getMonth()])}`; };
 const fCorta = f => { const d = parse(f); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(2)}`; };
 function ultimosRecientes() {
   const out = {}, ahora = Date.now(), h = hoy();
@@ -824,7 +825,7 @@ function renderMapa() {
   const ult = ultimosRecientes();
   cs.forEach(c => pluvs(c).forEach(p => {
     const on = S.sel === p.id, u = ult[p.id];
-    const burb = u ? `<b class="pm-ult" title="Último registro: ${fmm(u.mm)} mm el ${esc(txFecha(u.fecha))}"><span class="num">${fmm(u.mm)} mm</span><small class="num">${fCorta(u.fecha)}</small></b>` : '';
+    const burb = u ? `<b class="pm-ult" title="Último registro: ${fmm(u.mm)} mm el ${esc(txFecha(u.fecha))}"><span class="num">${fmm(u.mm)} <i>MM</i></span><small>${fDiaMes(u.fecha)}</small></b>` : '';
     const m = L.marker([p.lat, p.lng], {
       icon: L.divIcon({ className: 'pm-w', html: `<div class="pm${on ? ' on' : ''}${S.edit ? ' ed' : ''}${u ? ' con-ult' : ''}">${burb}<div><svg><use href="#i-drop"/></svg><span class="num">${fmm(mmP[p.id])}</span></div><em>${esc(p.nombre)}</em></div>`, iconSize: [0, 0] }),
       draggable: S.edit, keyboard: true, title: `${p.nombre}: ${fmm(mmP[p.id])} mm`, zIndexOffset: on ? 1000 : 0, riseOnHover: true

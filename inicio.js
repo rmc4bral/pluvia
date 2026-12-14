@@ -368,8 +368,9 @@ function pintarLeyenda() {
   const c = capaDe(S.capa), l = $('#leyenda');
   if (c.cat) l.innerHTML = `<b>${esc(c.tit)}</b>${c.esc.slice(2).map(([v, col], k) => `<span class="al"><i style="background:${col}"></i>${c.marcas[k + 1]}</span>`).join('')}`;
   else if (c.esc) {
-    const min = c.esc[0][0], max = c.esc[c.esc.length - 1][0], pos = v => ((v - min) / (max - min) * 100).toFixed(1);
-    const grad = c.esc.map(([v, col]) => `${col} ${pos(v)}%`).join(',');
+    // cada tramo de la escala ocupa el mismo ancho, así los valores chicos (lluvia débil) se leen bien
+    const e = c.esc, n = e.length - 1, pos = v => { let i = 1; while (i < n && v > e[i][0]) i++; const a = e[i - 1][0], b = e[i][0]; return ((i - 1 + Math.max(0, Math.min(1, (v - a) / ((b - a) || 1)))) / n * 100).toFixed(1); };
+    const grad = e.map(([v, col], k) => `${col} ${(k / n * 100).toFixed(1)}%`).join(',');
     l.innerHTML = `<b>${esc(c.tit)} <small>${esc(c.u)}</small></b><div class="esc"><div class="barra" style="background:linear-gradient(90deg,${grad})"></div><div class="marcas num">${c.marcas.map(m => `<span style="left:${pos(m)}%">${String(m).replace('.', ',')}</span>`).join('')}</div></div>`;
   } else l.innerHTML = `<b>${esc(c.tit)}</b>`;
 }
@@ -404,7 +405,7 @@ function pintarTiempo() {
   const pi = $('#tPista'); pi.setAttribute('aria-valuemax', String(n - 1)); pi.setAttribute('aria-valuenow', String(S.t)); pi.setAttribute('aria-valuetext', e.a);
   if (!pi.dataset.marcas && CLIMA.horas && CLIMA.horas.length) {
     pi.dataset.marcas = '1';
-    pi.insertAdjacentHTML('beforeend', [...Array(n)].map((_, k) => { const h = HORA(H0 + k); return h === 0 || k === 0 ? `<span class="dia" style="left:${(k / (n - 1) * 100).toFixed(2)}%">${k ? etiquetaHora(k).a.replace(/ \d+ h$/, '') : 'Hoy'}</span>` : h % 6 === 0 ? `<span style="left:${(k / (n - 1) * 100).toFixed(2)}%">${h}</span>` : ''; }).join(''));
+    pi.insertAdjacentHTML('beforeend', [...Array(n)].map((_, k) => { const h = HORA(H0 + k); return k === 0 ? '' : h === 0 ? `<span class="dia" style="left:${(k / (n - 1) * 100).toFixed(2)}%">${etiquetaHora(k).a.replace(/ \d+ h$/, '')}</span>` : h % 6 === 0 ? `<span style="left:${(k / (n - 1) * 100).toFixed(2)}%">${h}</span>` : ''; }).join(''));
   }
   $('#tPlay use').setAttribute('href', tPlay ? '#i-pause' : '#i-play');
 }

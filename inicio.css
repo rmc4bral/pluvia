@@ -224,9 +224,11 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
   .i-seg button{padding:0 10px}
   .i-pop{top:112px;left:10px;right:10px;width:auto}
   .i-capas{top:112px;left:10px;right:10px;flex-direction:row;overflow-x:auto;scrollbar-width:none}
-  .i-capas .sep{width:1px;height:auto;margin:6px 3px}
+  .i-capas .sep{flex:none;width:1px;height:auto;margin:6px 3px}
+  .i-capas button{flex:none}
   .i-tiempo{left:10px;right:10px;top:calc(62dvh - 54px);bottom:auto;gap:8px;padding-right:12px}
   .i-t-hora{width:92px;font-size:var(--f1)}
+  .i-t-pista span:not(.dia){display:none}
   .i-capas::-webkit-scrollbar{display:none}
   .i-ley{top:calc(62dvh - 104px);bottom:auto;left:10px;transform:none}
   .i-ley .esc{width:min(200px,52vw)}

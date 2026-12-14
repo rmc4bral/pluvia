@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.42';
+const VERSION = '1.43';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -751,6 +751,17 @@ function puntoInterior(f) {
   const c = turf.centroid(f);
   return turf.booleanPointInPolygon(c, f) ? c : turf.pointOnFeature(f);
 }
+/* último registro de cada pluviómetro, si se cargó en las últimas 24 h o es de hoy (burbuja de info rápida en el mapa) */
+const fCorta = f => { const d = parse(f); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(2)}`; };
+function ultimosRecientes() {
+  const out = {}, ahora = Date.now(), h = hoy();
+  DB.registros.forEach(r => {
+    const o = out[r.pluvioId];
+    if (!o || r.fecha > o.fecha || (r.fecha === o.fecha && (r.ts || 0) > (o.ts || 0))) out[r.pluvioId] = r;
+  });
+  Object.keys(out).forEach(k => { const r = out[k], ts = typeof r.ts === 'number' ? r.ts : Date.parse(r.ts || ''); if (!(r.fecha === h || (ts && ahora - ts < 864e5))) delete out[k]; });
+  return out;
+}
 function renderMapa() {
   gLotes.clearLayers(); gSect.clearLayers(); gPluv.clearLayers();
   const cs = camposVis(); if (!cs.length) return;
@@ -810,10 +821,12 @@ function renderMapa() {
       }
     });
   });
+  const ult = ultimosRecientes();
   cs.forEach(c => pluvs(c).forEach(p => {
-    const on = S.sel === p.id;
+    const on = S.sel === p.id, u = ult[p.id];
+    const burb = u ? `<b class="pm-ult" title="Último registro: ${fmm(u.mm)} mm el ${esc(txFecha(u.fecha))}"><span class="num">${fmm(u.mm)} mm</span><small class="num">${fCorta(u.fecha)}</small></b>` : '';
     const m = L.marker([p.lat, p.lng], {
-      icon: L.divIcon({ className: 'pm-w', html: `<div class="pm${on ? ' on' : ''}${S.edit ? ' ed' : ''}"><div><svg><use href="#i-drop"/></svg><span class="num">${fmm(mmP[p.id])}</span></div><em>${esc(p.nombre)}</em></div>`, iconSize: [0, 0] }),
+      icon: L.divIcon({ className: 'pm-w', html: `<div class="pm${on ? ' on' : ''}${S.edit ? ' ed' : ''}${u ? ' con-ult' : ''}">${burb}<div><svg><use href="#i-drop"/></svg><span class="num">${fmm(mmP[p.id])}</span></div><em>${esc(p.nombre)}</em></div>`, iconSize: [0, 0] }),
       draggable: S.edit, keyboard: true, title: `${p.nombre}: ${fmm(mmP[p.id])} mm`, zIndexOffset: on ? 1000 : 0, riseOnHover: true
     });
     m.on('click', e => { L.DomEvent.stopPropagation(e); if (!S.tool) seleccionar(p.id); });

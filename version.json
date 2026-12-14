@@ -1,4 +1,4 @@
 {
-  "version": "1.42",
-  "notas": "Vuelve el gráfico de curvas acumuladas de la versión 1.40."
+  "version": "1.43",
+  "notas": "Burbuja con el último dato de cada pluviómetro en el mapa, visible 24 horas."
 }

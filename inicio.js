@@ -30,6 +30,7 @@ const hv = (p, k, t = S.t) => { const a = p.hs && p.hs[k]; if (!a) return null; 
 const ahora = () => S.t === 0;
 const CAPAS = [
   { k: 'sat', nom: 'Satélite', ico: 'i-sat', col: '#cfd8e3', tit: 'Satélite infrarrojo', u: '', fija: 1 },
+  { k: 'nubes', nom: 'Nubes', ico: 'i-nube', col: '#e2e8f0', tit: 'Nubes', u: '', fija: 1 },
   { k: 'lluvia', nom: 'Lluvia y tormentas', ico: 'i-drop', col: '#4cb4ff', tit: 'Lluvia por hora', u: 'mm/h', val: p => hv(p, 1) ?? (ahora() ? p.pp : 0),
     esc: [[0, 'rgba(160,205,240,0)'], [0.1, 'rgba(160,205,240,.5)'], [0.5, '#7fb8e8'], [1, '#3f8fd6'], [2, '#2468b8'], [5, '#43c29a'], [10, '#f4d03f'], [20, '#e8554e'], [40, '#b03a8f']], marcas: [0.1, 1, 2, 5, 10, 20, 40] },
   { k: 'viento', nom: 'Viento', ico: 'i-wind', col: '#43c29a', tit: 'Ráfagas', u: 'km/h', val: p => ahora() ? p.r : hv(p, 4),
@@ -44,7 +45,8 @@ const tormenta = p => { const c = hv(p, 3) ?? p.wc; return c >= 96 ? 2 : c >= 95
 const granizo = p => { const c = p.hs && p.hs[3]; if (c) { const i = c.findIndex((x, k) => k >= H0 && (x === 96 || x === 99)); return i < 0 ? 0 : i - H0 < 24 ? 2 : 1; } return (p.d[0] && [96, 99].includes(p.d[0][0])) ? 2 : (p.d[1] && [96, 99].includes(p.d[1][0])) ? 1 : 0; };
 
 /* ---------- estado ---------- */
-const S = { capa: 'sat', sel: { tipo: 'pais', id: 'pais' }, yo: null, yoProv: null, t: 0, est: true };
+const S = { capa: 'sat', sel: { tipo: 'pais', id: 'pais' }, yo: null, yoProv: null, t: 0, est: false };
+const esSat = (k = S.capa) => k === 'sat' || k === 'nubes';
 let H0 = 0, OBS = [], gEst;
 let PROV = null, capaAnim = null,  CLIMA = { puntos: [], horas: [] }, ALERTAS = [], map, capaCalor, gProv, gAl, gEtq, gYo, mascara;
 
@@ -223,10 +225,17 @@ function iniciarMapa() {
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, pane: 'nombres', opacity: .55 }).addTo(map);
   encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
   $('#bMas').onclick = () => map.zoomIn(); $('#bMenos').onclick = () => map.zoomOut();
+  // si cambia el tamaño de la ventana, se vuelve a encuadrar la zona elegida
+  let tRes; addEventListener('resize', () => { clearTimeout(tRes); tRes = setTimeout(() => { if (PROV && !S.sel.lugar) encuadrarSel(); }, 250); });
   map.on('zoomend', () => pintarEtiquetas());
+}
+function encuadrarSel() {
+  if (S.sel.tipo === 'pais') encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
+  else { const fs = provsSel().map(provPor).filter(Boolean); const b = turf.bbox({ type: 'FeatureCollection', features: fs }); encuadrar([[b[1], b[0]], [b[3], b[2]]]); }
 }
 function encuadrar(b) {
   // el mapa se centra en el espacio libre entre las capas (izquierda) y el panel (derecha)
+  map.invalidateSize(false);
   const ancho = innerWidth > 900, izq = ancho ? ($('#capas').getBoundingClientRect().right || 220) + 24 : 10;
   const der = ancho ? innerWidth - ($('#panel').getBoundingClientRect().left || innerWidth - 370) + 24 : 10;
   map.fitBounds(b, { paddingTopLeft: [izq, ancho ? 130 : 160], paddingBottomRight: [der, ancho ? 130 : 70], maxZoom: 9, animate: !!map._loaded });
@@ -288,7 +297,7 @@ const modeloDe = e => CLIMA.puntos.find(p => p.aero && p.id === e.id);
 function pintarEstaciones() {
   if (!gEst) return;
   gEst.clearLayers();
-  if (!S.est || !ahora() || S.capa === 'sat') return;
+  if (!S.est || !ahora() || esSat()) return;
   OBS.forEach(e => {
     let txt = '', cl = '';
     if (S.capa === 'temp' && e.t != null) txt = `${n0(e.t)}°`;
@@ -470,16 +479,16 @@ function pintarLeyenda() {
     const e = c.esc, n = e.length - 1, pos = v => { let i = 1; while (i < n && v > e[i][0]) i++; const a = e[i - 1][0], b = e[i][0]; return ((i - 1 + Math.max(0, Math.min(1, (v - a) / ((b - a) || 1)))) / n * 100).toFixed(1); };
     const grad = e.map(([v, col], k) => `${col} ${(k / n * 100).toFixed(1)}%`).join(',');
     l.innerHTML = `<b>${esc(c.tit)} <small>${esc(c.u)}</small></b><div class="esc"><div class="barra" style="background:linear-gradient(90deg,${grad})"></div><div class="marcas num">${c.marcas.map(m => `<span style="left:${pos(m)}%">${String(m).replace('.', ',')}</span>`).join('')}</div></div>${c.k === 'lluvia' ? '<span class="al"><svg class="rayo"><use href="#i-bolt"/></svg>Tormenta eléctrica</span>' : ''}`;
-  } else if (c.k === 'sat') {
-    const grad = ESC_IR.slice().reverse().map(([v, col], k, a) => `rgb(${col.join(',')}) ${(k / (a.length - 1) * 100).toFixed(1)}%`).join(',');
-    l.innerHTML = `<b>${esc(c.tit)}</b><div class="esc"><div class="barra" style="background:linear-gradient(90deg,#8c8c8c,${grad})"></div><div class="marcas num"><span style="left:4%">-20</span><span style="left:30%">-40</span><span style="left:55%">-60</span><span style="left:80%">-80 °C</span></div></div>`;
+  } else if (esSat(c.k)) {
+    const m = c.k === 'sat' ? '<span style="left:8%">Nubes</span><span style="left:46%">Tormenta</span><span style="left:92%">Severa</span>' : '<span style="left:8%">Bajas</span><span style="left:92%">Altas</span>';
+    l.innerHTML = `<b>${esc(c.tit)}</b><div class="esc"><div class="barra" style="background:${ESC_LEY[c.k]}"></div><div class="marcas">${m}</div></div>`;
   } else l.innerHTML = `<b>${esc(c.tit)}</b>`;
 }
 function aplicarCapa() {
   const c = capaDe(S.capa);
   if (c.fija && S.t) { S.t = 0; pararPlay(); }
   pintarCapas(); pintarLeyenda(); pintarTiempo();
-  satelite(S.capa === 'sat');
+  satelite(esSat());
   if (capaCalor) capaCalor.dibujar();
   if (capaAnim) capaAnim.campo();
   pintarEtiquetas(); pintarEstaciones();
@@ -489,40 +498,64 @@ function aplicarCapa() {
    El servidor entrega la última imagen publicada de la región y una cada 20 min, 2 h hacia atrás.
    Las nubes frías (topes de tormenta) se pintan con la escala realzada: celeste, verde, amarillo, rojo y negro. */
 // temperatura de brillo (°C) → color; arriba de -30 °C queda en grises
-const ESC_IR = [[-90, [255, 255, 255]], [-82, [120, 120, 120]], [-78, [10, 10, 10]], [-72, [110, 0, 0]], [-66, [215, 20, 10]], [-60, [255, 120, 0]], [-55, [255, 225, 0]], [-49, [130, 230, 40]], [-44, [0, 175, 60]], [-40, [0, 60, 200]], [-35, [40, 150, 240]], [-30, [120, 215, 255]]];
-const LUT_IR = (() => {
-  // gris de la imagen (0 negro = cálido, 255 blanco = frío) → temperatura aproximada → color realzado
-  const lut = new Uint8ClampedArray(256 * 4);
-  for (let g = 0; g < 256; g++) {
-    const bt = 57 - g * 0.6;   // escala típica del infrarrojo: 0 ≈ +57 °C, 255 ≈ -96 °C
-    let c;
-    if (bt > -30) { const v = Math.round(Math.min(235, Math.max(30, 30 + (57 - bt) / 87 * 205))); c = [v, v, v]; }
-    else { c = ESC_IR[0][1]; for (let k = ESC_IR.length - 1; k > 0; k--) if (bt <= ESC_IR[k][0] && bt > ESC_IR[k - 1][0]) { const [a, ca] = ESC_IR[k - 1], [b, cb] = ESC_IR[k], t = (bt - a) / (b - a); c = ca.map((x, i) => x + (cb[i] - x) * t); } }
-    lut.set([c[0], c[1], c[2], bt > 10 ? 0 : bt > -5 ? Math.round((10 - bt) / 15 * 200) : 230], g * 4);
+/* ---- de la imagen de origen a un valor de frío (0 cielo despejado/cálido … 1 tope de tormenta muy frío) ----
+   NOAA entrega el infrarrojo ya coloreado: se reconoce su escala (azul oscuro → lavanda → blanco → verde → amarillo
+   → naranja → marrón) y se lleva a un valor continuo. Si llega en grises (NASA), el gris es directamente el valor. */
+const ESC_ORIGEN = [[0, [22, 26, 84]], [.1, [40, 52, 140]], [.22, [100, 108, 196]], [.34, [160, 162, 222]], [.45, [226, 226, 242]],
+  [.55, [64, 196, 70]], [.64, [190, 220, 70]], [.72, [232, 186, 104]], [.82, [218, 118, 52]], [.92, [148, 58, 30]], [1, [64, 22, 14]]];
+const FRIO = (() => {
+  // tabla de 32×32×32 colores → valor de frío (0-255), por cercanía a la escala de origen
+  const t = new Uint8Array(32768), segs = ESC_ORIGEN.slice(1).map((b, k) => [ESC_ORIGEN[k], b]);
+  for (let r = 0; r < 32; r++) for (let g = 0; g < 32; g++) for (let b = 0; b < 32; b++) {
+    const c = [r * 8 + 4, g * 8 + 4, b * 8 + 4];
+    if (Math.abs(c[0] - c[1]) < 14 && Math.abs(c[1] - c[2]) < 14) { t[(r << 10) | (g << 5) | b] = Math.round((c[0] + c[1] + c[2]) / 3); continue; }   // gris
+    let mejor = 1e9, v = 0;
+    for (const [[va, ca], [vb, cb]] of segs) {
+      const d = cb.map((x, k) => x - ca[k]), w = c.map((x, k) => x - ca[k]), L2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+      const u = Math.max(0, Math.min(1, (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / L2)), e = w.map((x, k) => x - u * d[k]), dist = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+      if (dist < mejor) { mejor = dist; v = va + (vb - va) * u; }
+    }
+    t[(r << 10) | (g << 5) | b] = Math.round(v * 255);
   }
-  return lut;
+  return t;
 })();
-/* realce del infrarrojo sobre un lienzo: los grises pasan a la escala de temperatura; lo coloreado se deja */
-function realceLienzo(x, w, h) {
+/* paletas de salida (valor de frío → color y transparencia):
+   Satélite: nubes en grises translúcidos y topes de tormenta de cian a magenta. Nubes: solo nubes blancas. */
+const PALETAS = {
+  sat: [[0, [0, 0, 0, 0]], [.16, [0, 0, 0, 0]], [.26, [150, 162, 178, 70]], [.4, [205, 214, 226, 160]], [.5, [240, 244, 250, 215]],
+    [.56, [110, 225, 255, 230]], [.66, [40, 140, 255, 235]], [.76, [120, 80, 255, 240]], [.86, [225, 60, 210, 245]], [.94, [255, 120, 160, 250]], [1, [255, 236, 245, 255]]],
+  nubes: [[0, [0, 0, 0, 0]], [.16, [0, 0, 0, 0]], [.26, [200, 208, 220, 60]], [.4, [226, 232, 240, 150]], [.55, [244, 247, 252, 210]], [1, [255, 255, 255, 245]]]
+};
+const LUT_SAL = {};
+Object.entries(PALETAS).forEach(([k, esc0]) => {
+  const l = new Uint8ClampedArray(256 * 4);
+  for (let v = 0; v < 256; v++) {
+    const f = v / 255; let i = 1; while (i < esc0.length - 1 && f > esc0[i][0]) i++;
+    const [a, ca] = esc0[i - 1], [b, cb] = esc0[i], t = Math.max(0, Math.min(1, (f - a) / ((b - a) || 1)));
+    l.set(ca.map((x, n) => x + (cb[n] - x) * t), v * 4);
+  }
+  LUT_SAL[k] = l;
+});
+const ESC_LEY = { sat: 'linear-gradient(90deg,rgba(150,162,178,.5),#f0f4fa 30%,#6ee1ff 42%,#288cff 56%,#7850ff 70%,#e13cd2 84%,#ffecf5)', nubes: 'linear-gradient(90deg,rgba(200,208,220,.25),#e2e8f0 50%,#fff)' };
+/* realce sobre un lienzo con la paleta del modo (satélite o nubes) */
+function realceLienzo(x, w, h, modo = 'sat') {
   try {
-    const d = x.getImageData(0, 0, w, h), p = d.data;
+    const d = x.getImageData(0, 0, w, h), p = d.data, lut = LUT_SAL[modo] || LUT_SAL.sat;
     for (let i = 0; i < p.length; i += 4) {
       if (!p[i + 3]) continue;
-      const r = p[i], g = p[i + 1], b = p[i + 2];
-      if (Math.abs(r - g) > 18 || Math.abs(g - b) > 18) continue;
-      const k = Math.round((r + g + b) / 3) * 4;
-      p[i] = LUT_IR[k]; p[i + 1] = LUT_IR[k + 1]; p[i + 2] = LUT_IR[k + 2]; p[i + 3] = LUT_IR[k + 3];
+      const k = FRIO[((p[i] >> 3) << 10) | ((p[i + 1] >> 3) << 5) | (p[i + 2] >> 3)] * 4;
+      p[i] = lut[k]; p[i + 1] = lut[k + 1]; p[i + 2] = lut[k + 2]; p[i + 3] = lut[k + 3];
     }
     x.putImageData(d, 0, 0);
   } catch (e) { /* se muestra tal cual */ }
 }
 /* cada cuadro de la secuencia llega del servidor (mismo sitio) y se realza acá */
-function realzar(url) {
+function realzar(url, modo) {
   return new Promise(ok => {
     const img = new Image();
     img.onload = () => {
       const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
-      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); realceLienzo(x, c.width, c.height);
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); realceLienzo(x, c.width, c.height, modo);
       c.toBlob(b => ok(b ? { url: URL.createObjectURL(b), canvas: c } : null), 'image/png');
     };
     img.onerror = () => ok(null);
@@ -534,7 +567,7 @@ const SatDetalle = L.GridLayer.extend({
   createTile(co, hecho) {
     const c = document.createElement('canvas'); c.width = c.height = 256;
     const img = new Image();
-    img.onload = () => { const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 256, 256); realceLienzo(x, 256, 256); hecho(null, c); };
+    img.onload = () => { const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 256, 256); realceLienzo(x, 256, 256, this.options.modo); hecho(null, c); };
     img.onerror = () => hecho(null, c);
     img.src = `api.php?accion=satTesela&t=${this.options.t}&z=${co.z}&x=${co.x}&y=${co.y}`;
     return c;
@@ -542,11 +575,11 @@ const SatDetalle = L.GridLayer.extend({
 });
 let satCuadros = [], satTimer = null, satI = 0, satPedido = 0, SAT = null, satDet = null;
 const SAT_LISTO = new Map();   // imágenes ya realzadas, por hora: no se procesan dos veces
-const modoSat = () => S.capa === 'sat' && satCuadros.length > 0;
+const modoSat = () => esSat() && satCuadros.length > 0;
 function detalleSat() {
   if (satDet) { map.removeLayer(satDet); satDet = null; }
-  const c = satCuadros[satI]; if (!c || satTimer || S.capa !== 'sat') return;
-  satDet = new SatDetalle({ t: c.t.getTime(), pane: 'sat', minZoom: 6, maxNativeZoom: 7, maxZoom: 12, bounds: c.lim, opacity: .92, updateWhenIdle: true, keepBuffer: 1 }).addTo(map);
+  const c = satCuadros[satI]; if (!c || satTimer || !esSat()) return;
+  satDet = new SatDetalle({ modo: S.capa, t: c.t.getTime(), pane: 'sat', minZoom: 6, maxNativeZoom: 7, maxZoom: 12, bounds: c.lim, opacity: .92, updateWhenIdle: true, keepBuffer: 1 }).addTo(map);
 }
 function verSat(i) {
   if (!satCuadros.length) return;
@@ -578,12 +611,12 @@ async function satelite(on) {
   try { SAT = await (await fetch('api.php?accion=satLista', { cache: 'no-store' })).json(); } catch (e) { SAT = null; }
   if (yo !== satPedido) return;
   if (!SAT || !SAT.cuadros || !SAT.cuadros.length) { ley('Satélite no disponible en este momento'); return; }
-  for (const [t, r] of SAT_LISTO) if (!SAT.cuadros.includes(t)) { URL.revokeObjectURL(r.url); SAT_LISTO.delete(t); }
+  for (const [k, r] of SAT_LISTO) if (!SAT.cuadros.includes(+k.replace(/^\D+/, ''))) { URL.revokeObjectURL(r.url); SAT_LISTO.delete(k); }
   const lim = L.latLngBounds([SAT.lat[0], SAT.lng[0]], [SAT.lat[1], SAT.lng[1]]);
   // primero la última imagen (se ve enseguida, con detalle), después el resto de la secuencia
   for (const t of SAT.cuadros.slice().reverse()) {
-    let r = SAT_LISTO.get(t);
-    if (!r) { r = await realzar(`api.php?accion=satImagen&t=${t}`); if (r) SAT_LISTO.set(t, r); }
+    const clave = S.capa + t; let r = SAT_LISTO.get(clave);
+    if (!r) { r = await realzar(`api.php?accion=satImagen&t=${t}`, S.capa); if (r) SAT_LISTO.set(clave, r); }
     if (yo !== satPedido) return;
     if (!r) continue;
     const capa = L.imageOverlay(r.url, lim, { pane: 'sat', opacity: 0, className: 'sat-cuadro', interactive: false }).addTo(map);
@@ -596,7 +629,7 @@ async function satelite(on) {
 const horaSat = c => c.t.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' });
 function marcaSat() {
   const c = satCuadros[satI]; if (!c) return;
-  const el = $('#leyenda b'); if (el) el.innerHTML = `Satélite infrarrojo <small class="num">${horaSat(c)}${satI === satCuadros.length - 1 ? ' · última' : ''}</small>`;
+  const el = $('#leyenda b'); if (el) el.innerHTML = `${S.capa === 'nubes' ? 'Nubes' : 'Satélite infrarrojo'} <small class="num">${horaSat(c)}${satI === satCuadros.length - 1 ? ' · última' : ''}</small>`;
 }
 
 /* ---------- línea de tiempo: ahora y las próximas horas ---------- */
@@ -610,7 +643,7 @@ function etiquetaHora(t) {
 }
 function pintarTiempo() {
   const pi = $('#tPista');
-  if (S.capa === 'sat') {
+  if (esSat()) {
     // con satélite, la línea recorre las imágenes de las últimas 2 h: se puede pausar y elegir una
     const n = Math.max(1, satCuadros.length), c = satCuadros[satI];
     $('#tiempo').classList.remove('fija'); $('#tiempo').classList.add('sat');
@@ -656,7 +689,7 @@ function iniciarTiempo() {
   pi.addEventListener('pointerdown', ev => { pararPlay(); pi.setPointerCapture(ev.pointerId); ir(desde(ev)); const mv = e => ir(desde(e)); pi.addEventListener('pointermove', mv); pi.addEventListener('pointerup', () => pi.removeEventListener('pointermove', mv), { once: true }); });
   pi.addEventListener('keydown', ev => { const d = { ArrowRight: 1, ArrowLeft: -1, PageUp: 6, PageDown: -6 }[ev.key]; const pos = modoSat() ? satI : S.t; if (ev.key === 'Home') ir(0); else if (d) { ev.preventDefault(); pararPlay(); ir(pos + d); } });
   $('#tPlay').onclick = () => {
-    if (S.capa === 'sat') { if (satTimer) pararSat(); else animarSat(); return; }
+    if (esSat()) { if (satTimer) pararSat(); else animarSat(); return; }
     if (tPlay) { pararPlay(); return; }
     if (capaDe(S.capa).fija) S.capa = 'lluvia';
     tPlay = setInterval(() => irHora(S.t + 1 >= nHoras() ? 0 : S.t + 1), 650);
@@ -673,10 +706,7 @@ function elegir(sel, encuadre = true) {
   $('#fYo').classList.toggle('vivo', !!sel.yo);
   $('#provLista').hidden = true; $('#fProv').setAttribute('aria-expanded', 'false');
   resaltar(); pintarEtiquetas(); pintarAhora(); pintarAlertas();
-  if (encuadre) {
-    if (sel.tipo === 'pais') encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
-    else { const fs = provsSel().map(provPor).filter(Boolean); const b = turf.bbox({ type: 'FeatureCollection', features: fs }); encuadrar([[b[1], b[0]], [b[3], b[2]]]); }
-  }
+  if (encuadre) encuadrarSel();
   guardarUrl();
 }
 function pintarListaProv() {
@@ -827,9 +857,9 @@ async function compartir() {
   const inv = (px, py) => [cx + (px - box.x - box.w / 2) / esc0 * 180 / Math.PI, (Math.atan(Math.exp(cy - (py - box.y - box.h / 2) / esc0)) - Math.PI / 4) * 360 / Math.PI];
   const camino = feats => { x.beginPath(); feats.forEach(f => anillos(f).forEach(r => r.forEach((q, i) => { const [a, b] = P(q[0], q[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); }))); };
   x.save(); x.beginPath(); x.roundRect(box.x, box.y, box.w, box.h, 14); x.clip();
-  const sat = S.capa === 'sat' && satCuadros.length ? satCuadros[satCuadros.length - 1] : null;
+  const sat = esSat() && satCuadros.length ? satCuadros[satCuadros.length - 1] : null;
   if (sat) {
-    x.fillStyle = '#0d1117'; x.fillRect(box.x, box.y, box.w, box.h);
+    x.fillStyle = '#0d1117'; x.fillRect(box.x, box.y, box.w, box.h); camino(PROV.features); x.fillStyle = '#18222d'; x.fill();
     const [x0, y0] = P(SAT.lng[0], SAT.lat[1]), [x1, y1] = P(SAT.lng[1], SAT.lat[0]);
     x.drawImage(sat.canvas, x0, y0, x1 - x0, y1 - y0);
   } else { camino(PROV.features); x.fillStyle = '#18222d'; x.fill(); }
@@ -888,7 +918,7 @@ async function compartir() {
   const url = `https://pluvia.acopia.app/${location.search}`;
   // celular: menú del sistema para compartir (WhatsApp, redes, guardar la imagen); escritorio: descarga directa
   const movil = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0);
-  window.__ultimaImagen = { w: W, h: H, tam: blob.size, titulo, movil, datos: datosImagen(), sat: !!(S.capa === 'sat' && satCuadros.length) };
+  window.__ultimaImagen = { w: W, h: H, tam: blob.size, titulo, movil, datos: datosImagen(), sat: !!(esSat() && satCuadros.length) };
   if (movil && navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: titulo, text: `${titulo} · ${nombreSel()} · Mirá el mapa en vivo: ${url}` }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -966,7 +996,7 @@ async function iniciar() {
   capaAnim = new CapaAnim(); capaAnim.addTo(map);
   elegir(S.sel, S.sel.tipo !== 'pais');
   await refrescar();
-  if (S.lugarUrl) elegirLugar(S.lugarUrl); else ubicar(false);
+  if (S.lugarUrl) elegirLugar(S.lugarUrl); else { encuadrarSel(); ubicar(false); }
   setInterval(refrescar, 15 * 60e3);
   window.__inicio = { anim: () => capaAnim, sat: () => satCuadros.map(c => c.t.toISOString()), satLienzo: () => satCuadros.length ? satCuadros[satCuadros.length - 1].canvas : null, S, elegir, irHora, OBS: () => OBS, prox: () => prox24(puntoRef()), compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
 }

@@ -285,3 +285,6 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
 ::-webkit-scrollbar-thumb:hover{background-color:rgba(76,180,255,.55)}
 ::-webkit-scrollbar-button,::-webkit-scrollbar-corner{display:none;background:transparent}
+
+/* las zonas del mapa no muestran el recuadro de foco del navegador al tocarlas */
+.leaflet-interactive:focus,.leaflet-container path:focus,.leaflet-marker-icon:focus{outline:none}

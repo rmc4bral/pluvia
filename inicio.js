@@ -32,7 +32,7 @@ const ahora = () => S.t === 0;
 const CAPAS = [
   { k: 'sat', nom: 'Satélite', ico: 'i-sat', col: '#cfd8e3', tit: 'Satélite infrarrojo', u: '', fija: 1 },
   { k: 'nubes', nom: 'Nubes', ico: 'i-nube', col: '#e2e8f0', tit: 'Nubes', u: '', fija: 1 },
-  { k: 'lluvia', nom: 'Lluvia y tormentas', ico: 'i-drop', col: '#4cb4ff', tit: 'Lluvia por hora', u: 'mm/h', val: p => hv(p, 1) ?? (ahora() ? p.pp : 0),
+  { k: 'lluvia', nom: 'Lluvia', ico: 'i-drop', col: '#4cb4ff', tit: 'Lluvia por hora', u: 'mm/h', val: p => hv(p, 1) ?? (ahora() ? p.pp : 0),
     esc: [[0, 'rgba(160,205,240,0)'], [0.1, 'rgba(160,205,240,.5)'], [0.5, '#7fb8e8'], [1, '#3f8fd6'], [2, '#2468b8'], [5, '#43c29a'], [10, '#f4d03f'], [20, '#e8554e'], [40, '#b03a8f']], marcas: [0.1, 1, 2, 5, 10, 20, 40] },
   { k: 'viento', nom: 'Viento', ico: 'i-wind', col: '#43c29a', tit: 'Ráfagas', u: 'km/h', val: p => ahora() ? p.r : hv(p, 4),
     esc: [[0, '#24507d'], [20, '#2f7fb0'], [40, '#43c29a'], [60, '#f4d03f'], [80, '#f39c3d'], [100, '#e8554e'], [130, '#a3123a']], marcas: [0, 20, 40, 60, 80, 100, 130] },
@@ -257,7 +257,7 @@ function resaltar() {
   const ids = provsSel();
   gProv.eachLayer(l => {
     const on = S.sel.tipo !== 'pais' && ids.includes(l.feature.properties.id);
-    l.setStyle(on ? { color: '#4cb4ff', weight: 2, opacity: .95, fillColor: '#4cb4ff', fillOpacity: .05 } : { color: '#ffffff', weight: .7, opacity: S.sel.tipo === 'pais' ? .28 : .16, fillOpacity: 0 });
+    l.setStyle(on ? { color: '#4cb4ff', weight: 1.2, opacity: .9, fillOpacity: 0 } : { color: '#ffffff', weight: .5, opacity: S.sel.tipo === 'pais' ? .22 : .12, fillOpacity: 0 });
     if (on) l.bringToFront();
   });
 }
@@ -316,23 +316,38 @@ function pintarEstaciones() {
 const COL_AL = { amarillo: '#ffc94a', naranja: '#ff9a3d', rojo: '#ff5b5b', info: '#4cb4ff' };
 function dibujarAlertas() {
   gAl.clearLayers();
-  ALERTAS.forEach(a => a.areas.forEach(ar => ar.polis.forEach(pg => {
-    L.polygon(pg, { color: COL_AL[a.nivel] || '#4cb4ff', weight: 1.3, opacity: .9, fillOpacity: .16, dashArray: a.tipo === 'acp' ? '4 4' : null, interactive: true })
-      .bindTooltip(`<b>${esc(cap(String(a.evento || '').toLowerCase()))}</b> · ${esc(a.nivel)}<br>${esc(ar.desc)}`, { sticky: true, className: 'i-tt', opacity: 1 })
+  ALERTAS.forEach(a => (a.zonas || []).forEach(z => {
+    L.geoJSON(z.geo, { style: { color: COL_AL[a.nivel] || '#4cb4ff', weight: 1.1, opacity: .9, fill: true, fillOpacity: 0, dashArray: a.tipo === 'acp' ? '4 4' : null } })
+      .bindTooltip(`<b>${esc(cap(String(a.evento || '').toLowerCase()))}</b> · ${esc(a.nivel)}<br>${esc(z.nombre)}`, { sticky: true, className: 'i-tt', opacity: 1 })
       .addTo(gAl);
-  })));
+  }));
 }
-/* qué provincias toca cada alerta (una sola vez por carga) */
+/* zonas de cada alerta, ajustadas a los límites de las provincias:
+   los polígonos del SMN (por departamento) se unen y se recortan con cada provincia que cubren de verdad
+   (más de 30 km²), así los bordes coinciden con el mapa y solo se nombran las provincias afectadas */
 function provinciasDeAlertas() {
+  const anillo = pg => { const r = pg.map(q => [q[1], q[0]]); const a = r[0], b = r[r.length - 1]; if (a[0] !== b[0] || a[1] !== b[1]) r.push(a); return r; };
   ALERTAS.forEach(a => {
-    a.provs = new Set();
-    a.areas.forEach(ar => ar.polis.forEach(pg => {
-      let poly; try { poly = turf.polygon([pg.map(q => [q[1], q[0]]).concat(pg[0][0] === pg[pg.length - 1][0] && pg[0][1] === pg[pg.length - 1][1] ? [] : [[pg[0][1], pg[0][0]]])]); } catch (e) { return; }
-      PROV.features.forEach(f => { if (!a.provs.has(f.properties.id)) { try { if (turf.booleanIntersects(poly, f)) a.provs.add(f.properties.id); } catch (e) { /* geometría inválida */ } } });
-    }));
+    a.provs = new Set(); a.zonas = [];
+    const polis = [];
+    a.areas.forEach(ar => ar.polis.forEach(pg => { if (pg.length >= 3) { try { polis.push(turf.polygon([anillo(pg)])); } catch (e) { /* inválido */ } } }));
+    if (!polis.length) return;
+    let todo;
+    try { todo = polis.length > 1 ? turf.union(turf.featureCollection(polis)) : polis[0]; } catch (e) { todo = null; }
+    const piezas = todo ? [todo] : polis, caja = turf.bbox(turf.featureCollection(piezas));
+    PROV.features.forEach(f => {
+      const fb = f.bbox || (f.bbox = turf.bbox(f));
+      if (fb[0] > caja[2] || fb[2] < caja[0] || fb[1] > caja[3] || fb[3] < caja[1]) return;
+      let geo = null;
+      for (const pz of piezas) {
+        try { const x = turf.intersect(turf.featureCollection([pz, f])); if (x) geo = geo ? turf.union(turf.featureCollection([geo, x])) : x; } catch (e) { /* geometría inválida */ }
+      }
+      if (geo && turf.area(geo) > 30e6) { a.provs.add(f.properties.id); a.zonas.push({ prov: f.properties.id, nombre: f.properties.nombre, geo }); }
+    });
+    if (!a.zonas.length && todo) a.zonas.push({ prov: null, nombre: a.areas.map(ar => ar.desc).join(' · ').slice(0, 120), geo: todo });
   });
 }
-const alertaEnPunto = (a, lat, lng) => a.areas.some(ar => ar.polis.some(pg => { let c = false; for (let i = 0, j = pg.length - 1; i < pg.length; j = i++) { const [yi, xi] = pg[i], [yj, xj] = pg[j]; if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / ((yj - yi) || 1e-12) + xi) c = !c; } return c; }));
+const alertaEnPunto = (a, lat, lng) => { const pt = turf.point([lng, lat]); return (a.zonas || []).some(z => { try { return turf.booleanPointInPolygon(pt, z.geo); } catch (e) { return false; } }); };
 
 /* ---------- panel: clima de la selección ---------- */
 const punto = () => S.sel.yo ? S.yo : S.sel.lugar ? S.lugar : null;
@@ -892,9 +907,15 @@ async function compartir() {
     oc.putImageData(img, 0, 0);
     x.save(); camino(PROV.features); x.clip(); x.imageSmoothingEnabled = true; x.drawImage(off, box.x, box.y, w * paso, h * paso); x.restore();
   }
-  als.forEach(a => a.areas.forEach(ar => ar.polis.forEach(pg => { x.beginPath(); pg.forEach((q, i) => { const [a2, b2] = P(q[1], q[0]); i ? x.lineTo(a2, b2) : x.moveTo(a2, b2); }); x.closePath(); x.fillStyle = (COL_AL[a.nivel] || '#4cb4ff') + '33'; x.fill(); x.lineWidth = 2.5; x.strokeStyle = COL_AL[a.nivel] || '#4cb4ff'; x.stroke(); })));
-  camino(PROV.features); x.lineWidth = 1.2; x.strokeStyle = sat ? 'rgba(255,255,255,.55)' : 'rgba(255,255,255,.28)'; x.stroke();
-  if (S.sel.tipo !== 'pais') { camino(fs); x.lineWidth = 3.5; x.strokeStyle = '#4cb4ff'; x.stroke(); }
+  // solo la alerta del encabezado, y solo en las provincias que se nombran
+  const enImg = als.length ? [als[0]] : [];
+  const anillosGeo = g => { const gm = g.geometry || g; return gm.type === 'Polygon' ? gm.coordinates : gm.type === 'MultiPolygon' ? gm.coordinates.flat() : []; };
+  enImg.forEach(a => (a.zonas || []).filter(z => S.sel.tipo === 'pais' || !z.prov || provsSel().includes(z.prov)).forEach(z => {
+    x.beginPath(); anillosGeo(z.geo).forEach(r => r.forEach((q, i) => { const [a2, b2] = P(q[0], q[1]); i ? x.lineTo(a2, b2) : x.moveTo(a2, b2); }));
+    x.lineWidth = 1.8; x.strokeStyle = COL_AL[a.nivel] || '#4cb4ff'; x.stroke();
+  }));
+  camino(PROV.features); x.lineWidth = .9; x.strokeStyle = sat ? 'rgba(255,255,255,.38)' : 'rgba(255,255,255,.24)'; x.stroke();
+  if (S.sel.tipo !== 'pais') { camino(fs); x.lineWidth = 1.8; x.strokeStyle = '#4cb4ff'; x.stroke(); }
   if (punto()) { const [a2, b2] = P(punto().lng, punto().lat); x.beginPath(); x.arc(a2, b2, 11, 0, 7); x.fillStyle = '#4cb4ff'; x.fill(); x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); }
   x.restore();
   // ---- encabezado: la alerta, con su ícono según el nivel

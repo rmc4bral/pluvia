@@ -198,6 +198,7 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .al-it b em{font-style:normal;font-weight:500;font-size:11px;margin-left:5px;text-transform:capitalize}
 .al-it.n-amarillo em{color:var(--am)}.al-it.n-naranja em{color:var(--na)}.al-it.n-rojo em{color:var(--ro)}
 .al-it small{color:var(--mut);font-size:var(--f1)}
+.al-it small.prov{color:rgba(238,242,246,.85)}
 .al-it p{margin:2px 0 0;font-size:var(--f1);line-height:1.4;color:rgba(238,242,246,.82)}
 .al-vacia{margin:4px 0 6px;color:var(--mut);font-size:var(--f1)}
 .i-alertas .acc{display:flex;gap:10px;align-items:center;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}

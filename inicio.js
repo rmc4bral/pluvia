@@ -12,6 +12,7 @@ const n1 = v => nf1.format(Math.round((v || 0) * 10) / 10);
 const n0 = v => String(Math.round(v || 0));
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const DIAS_L = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const REG = { pais: 'Argentina', norte: 'Región norte', centro: 'Región centro', sur: 'Región sur' };
 const REG_DESC = { norte: 'NOA y NEA', centro: 'Cuyo y región pampeana', sur: 'Patagonia' };
@@ -45,7 +46,7 @@ const tormenta = p => { const c = hv(p, 3) ?? p.wc; return c >= 96 ? 2 : c >= 95
 const granizo = p => { const c = p.hs && p.hs[3]; if (c) { const i = c.findIndex((x, k) => k >= H0 && (x === 96 || x === 99)); return i < 0 ? 0 : i - H0 < 24 ? 2 : 1; } return (p.d[0] && [96, 99].includes(p.d[0][0])) ? 2 : (p.d[1] && [96, 99].includes(p.d[1][0])) ? 1 : 0; };
 
 /* ---------- estado ---------- */
-const S = { capa: 'sat', sel: { tipo: 'pais', id: 'pais' }, yo: null, yoProv: null, t: 0, est: false };
+const S = { capa: 'sat', sel: { tipo: 'region', id: 'norte' }, yo: null, yoProv: null, t: 0, est: false };
 const esSat = (k = S.capa) => k === 'sat' || k === 'nubes';
 let H0 = 0, OBS = [], gEst;
 let PROV = null, capaAnim = null,  CLIMA = { puntos: [], horas: [] }, ALERTAS = [], map, capaCalor, gProv, gAl, gEtq, gYo, mascara;
@@ -410,12 +411,13 @@ function pintarProx(p) {
   const el = $('#prox'); if (!el) return;
   if (!p || !p.hs) { el.innerHTML = ''; return; }
   const d = S.dia || 0, { r, fecha } = horasDia(p, d), dd = p.d && p.d[d];
-  const manNom = cap(DIAS[new Date(horasDia(p, 1).fecha + 'T12:00:00').getDay()]);
+  const manNom = cap(DIAS_L[new Date(horasDia(p, 1).fecha + 'T12:00:00').getDay()]);
   // milímetros y probabilidad del día (pronóstico diario); en hoy, lo que falta del día
-  const mm = d ? (dd ? dd[1] : r.reduce((s, y) => s + y.mm, 0)) : Math.max(r.reduce((s, y) => s + y.mm, 0), 0);
-  const prob = dd ? dd[2] : Math.max(0, ...r.map(y => y.pr));
+  // hoy: milímetros de todo el día y probabilidad de lo que falta; mañana: el día completo
+  const mm = dd ? dd[1] : r.reduce((s, y) => s + y.mm, 0);
+  const prob = d ? (dd ? dd[2] : Math.max(0, ...r.map(y => y.pr))) : Math.max(0, ...r.map(y => y.pr));
   const llu = r.filter(y => y.mm >= 0.1), ini = llu[0], fin = llu[llu.length - 1], torm = r.some(y => y.wc >= 95);
-  const cuando = ini ? `${torm ? 'Tormenta' : 'Lluvia'} ${!d && ini === r[0] ? 'ahora' : 'desde las ' + hh(ini.h)}${fin !== ini ? ' hasta las ' + hh(fin.h) : ''}` : 'Sin lluvia prevista';
+  const cuando = ini ? `${torm ? 'Tormenta' : 'Lluvia'} ${!d && ini === r[0] ? 'ahora' : 'desde las ' + hh(ini.h)}${fin !== ini ? ' hasta las ' + hh(fin.h) : ''}` : !d && mm >= 0.1 ? 'Sin más lluvia prevista hoy' : 'Sin lluvia prevista';
   const max = Math.max(2, ...r.map(y => y.mm));
   const barras = r.map(y => `<i style="--a:${Math.max(y.mm >= 0.1 ? 8 : 0, y.mm / max * 100).toFixed(0)}%;--o:${(0.35 + y.pr / 160).toFixed(2)}" class="${y.wc >= 95 ? 'ts' : ''}" title="${hh(y.h)} · ${n1(y.mm)} mm · ${y.pr}%"></i>`).join('');
   const marcas = r.map((y, k) => k % 6 === 0 ? `<span style="left:${(k / r.length * 100).toFixed(1)}%">${!d && !k ? 'Ahora' : hh(y.h)}</span>` : '').join('');
@@ -428,15 +430,32 @@ function pintarProx(p) {
 
 /* ---------- panel: alertas de la selección ---------- */
 const PESO = { rojo: 3, naranja: 2, amarillo: 1, info: 0 };
+/* nombres de provincias afectadas, cortos: «Jujuy, Salta y Catamarca» o «Jujuy, Salta y 3 más» */
+function listaProv(ids) {
+  const n = [...new Set(ids)].filter(Boolean).map(id => provPor(id)?.properties.nombre).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es'));
+  if (!n.length) return '';
+  if (n.length <= 3) return n.length === 1 ? n[0] : n.slice(0, -1).join(', ') + ' y ' + n[n.length - 1];
+  return `${n.slice(0, 2).join(', ')} y ${n.length - 2} más`;
+}
+/* avisos del pronóstico: se evalúa cada punto (sin la alta montaña, > 2500 m, casi deshabitada)
+   y se informa en qué provincias se cumple, no toda la región */
 function avisosPronostico(ps) {
-  const out = [], xs = ps.map(prox24).filter(Boolean);
-  if (!xs.length) return out;
-  const tope = (v, us, nom, txt) => { const n = us.reduce((a, u, i) => v >= u ? i + 1 : a, 0); if (n) out.push({ evento: nom, nivel: ['', 'amarillo', 'naranja', 'rojo'][n], txt, fuente: 'pronostico' }); };
-  const raf = xs.reduce((a, x) => x.pico.raf > a.pico.raf ? x : a, xs[0]); tope(raf.pico.raf, [65, 90, 120], 'Ráfagas', `hasta ${n0(raf.pico.raf)} km/h a las ${hh(raf.pico.h)}`);
-  const ll = xs.reduce((a, x) => x.tot > a.tot ? x : a, xs[0]); tope(ll.tot, [30, 60, 100], 'Lluvias intensas', `hasta ${n0(ll.tot)} mm en 24 h`);
-  const tm = xs.reduce((a, x) => x.tmax.t > a.tmax.t ? x : a, xs[0]); tope(tm.tmax.t, [38, 40, 42], 'Calor extremo', `máxima de ${n0(tm.tmax.t)}°`);
-  const tmin = Math.min(...xs.flatMap(x => x.r.map(y => y.t))); if (tmin <= 0) out.push({ evento: 'Helada', nivel: tmin <= -6 ? 'rojo' : tmin <= -3 ? 'naranja' : 'amarillo', txt: `mínima de ${n0(tmin)}°`, fuente: 'pronostico' });
-  const ts = xs.filter(x => x.torm); if (ts.length) { const p0 = ts.reduce((a, x) => x.torm.h < a.torm.h ? x : a, ts[0]); const gr = xs.some(x => x.r.some(y => y.wc === 96 || y.wc === 99)); out.push({ evento: gr ? 'Granizo' : 'Tormentas', nivel: gr ? 'naranja' : 'amarillo', txt: `${gr ? 'tormentas con granizo' : 'tormentas'} desde las ${hh(p0.torm.h)}`, fuente: 'pronostico' }); }
+  const out = [], pts = ps.filter(p => (p.el ?? 0) < 2500).map(p => ({ p, x: prox24(p) })).filter(o => o.x);
+  if (!pts.length) return out;
+  const zona = ps.length > 1 && !punto();
+  const nivel = (v, us) => us.reduce((a, u, i) => v >= u ? i + 1 : a, 0);
+  const aviso = (nom, f, us, txt) => {
+    const hits = pts.map(o => ({ ...o, v: f(o) })).filter(o => o.v != null && nivel(o.v, us) > 0);
+    if (!hits.length) return;
+    const peor = hits.reduce((a, o) => o.v > a.v ? o : a, hits[0]), n = nivel(peor.v, us);
+    out.push({ evento: nom, nivel: ['', 'amarillo', 'naranja', 'rojo'][n], txt: txt(peor), provs: zona ? listaProv(hits.map(o => o.p.prov)) : '', fuente: 'pronostico' });
+  };
+  aviso('Ráfagas', o => o.x.pico.raf, [65, 90, 120], o => `hasta ${n0(o.v)} km/h a las ${hh(o.x.pico.h)}`);
+  aviso('Lluvias intensas', o => o.x.tot, [30, 60, 100], o => `hasta ${n0(o.v)} mm en 24 h`);
+  aviso('Calor extremo', o => o.x.tmax.t, [38, 40, 42], o => `máxima de ${n0(o.v)}°`);
+  aviso('Helada', o => -Math.min(...o.x.r.map(y => y.t)), [0, 3, 6], o => `mínima de ${n0(-o.v)}°`);
+  const gr = pts.filter(o => o.x.r.some(y => y.wc === 96 || y.wc === 99)), ts = pts.filter(o => o.x.torm);
+  if (ts.length) { const p0 = ts.reduce((a, o) => o.x.torm.h < a.x.torm.h ? o : a, ts[0]); out.push({ evento: gr.length ? 'Granizo' : 'Tormentas', nivel: gr.length ? 'naranja' : 'amarillo', txt: `${gr.length ? 'tormentas con granizo' : 'tormentas'} desde las ${hh(p0.x.torm.h)}`, provs: zona ? listaProv((gr.length ? gr : ts).map(o => o.p.prov)) : '', fuente: 'pronostico' }); }
   return out;
 }
 /* lo que ya se observa en los aeropuertos de la zona confirma o anticipa las alertas */
@@ -445,6 +464,8 @@ function observadoSel() {
   const q = punto(), cerca = e => q ? Math.hypot(e.lat - q.lat, (e.lng - q.lng) * .82) < 1.2 : !ids || ids.has(e.prov);
   return OBS.filter(e => e.hora && Date.now() / 1000 - e.hora < 5400 && cerca(e) && (/TS|GR|GS/.test(e.wx || '') || /^\+/.test(e.wx || '') || (e.r || 0) >= 65));
 }
+/* provincias que toca una alerta del SMN, solo si se mira una zona de varias provincias */
+const provsAlerta = a => S.sel.tipo === 'prov' || punto() ? '' : listaProv([...(a.provs || [])].filter(id => provsSel().includes(id)));
 function alertasSel() {
   const q = punto(); if (q) return ALERTAS.filter(a => alertaEnPunto(a, q.lat, q.lng));
   const ids = new Set(provsSel());
@@ -456,8 +477,8 @@ function pintarAlertas() {
   const pron = avisosPronostico(punto() ? [puntoRef()].filter(Boolean) : puntosSel());
   const obs = observadoSel().map(e => ({ fuente: 'obs', evento: fenom(e.wx) || 'Ráfagas fuertes', nivel: /TS|GR/.test(e.wx || '') || (e.r || 0) >= 90 ? 'naranja' : 'amarillo', txt: `${e.nom}${e.r ? ' · ráf. ' + n0(e.r) + ' km/h' : ''} · ${hrel(e.hora)}` }));
   const it = a => a.fuente === 'pronostico' || a.fuente === 'obs'
-    ? `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(a.evento)} <em>${esc(a.nivel)}</em></b><small>${a.fuente === 'obs' ? 'Observado en aeropuerto' : 'Pronóstico'} · ${esc(a.txt)}</small></div></div>`
-    : `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(cap(String(a.evento || 'Alerta').toLowerCase()))} <em>${esc(a.nivel === 'info' ? 'informativa' : a.nivel)}</em></b><small>${a.tipo === 'acp' ? 'SMN · aviso a muy corto plazo' : 'SMN · alerta oficial'}${a.hasta ? ' · hasta ' + esc(fH(a.hasta)) : ''}</small>${a.descripcion ? `<p>${esc(String(a.descripcion).slice(0, 200))}${String(a.descripcion).length > 200 ? '…' : ''}</p>` : ''}</div></div>`;
+    ? `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(a.evento)} <em>${esc(a.nivel)}</em></b><small>${a.fuente === 'obs' ? 'Observado en aeropuerto' : 'Pronóstico'} · ${esc(a.txt)}</small>${a.provs ? `<small class="prov">${esc(a.provs)}</small>` : ''}</div></div>`
+    : `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(cap(String(a.evento || 'Alerta').toLowerCase()))} <em>${esc(a.nivel === 'info' ? 'informativa' : a.nivel)}</em></b><small>${a.tipo === 'acp' ? 'SMN · aviso a muy corto plazo' : 'SMN · alerta oficial'}${a.hasta ? ' · hasta ' + esc(fH(a.hasta)) : ''}</small>${provsAlerta(a) ? `<small class="prov">${esc(provsAlerta(a))}</small>` : ''}${a.descripcion ? `<p>${esc(String(a.descripcion).slice(0, 200))}${String(a.descripcion).length > 200 ? '…' : ''}</p>` : ''}</div></div>`;
   const lista = smn.map(it).join('') + obs.map(it).join('') + pron.map(it).join('');
   $('#alertas').innerHTML = `<div class="cab"><b>Alertas · ${esc(nombreSel())}</b><small>${smn.length ? `${smn.length} del SMN` : 'SMN sin alertas'}</small></div>${lista || '<p class="al-vacia">Sin alertas ni avisos para esta zona.</p>'}
     <div class="acc"><button id="bCompartir2"><svg><use href="#i-share"/></svg>Compartir</button><a href="https://www.smn.gob.ar/alertas" target="_blank" rel="noopener">Ver en el SMN</a></div>`;
@@ -733,7 +754,7 @@ function ubicar(pedido) {
     gYo.clearLayers(); L.marker([S.yo.lat, S.yo.lng], { interactive: false, icon: L.divIcon({ className: 'v-yo', html: '<i></i>', iconSize: [0, 0] }) }).addTo(gYo);
     if (!S.yoProv) { if (pedido) toast('Tu ubicación está fuera de Argentina: se muestra todo el país'); return; }
     const q = new URLSearchParams(location.search);
-    if (pedido || (!q.get('prov') && !q.get('region') && !q.get('lugar') && !S.sel.lugar)) elegir({ tipo: 'prov', id: S.yoProv, yo: true });
+    if (pedido) elegir({ tipo: 'prov', id: S.yoProv, yo: true });
   }, () => { if (pedido) toast('No se pudo obtener tu ubicación. Revisá el permiso del navegador.'); }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 600000 });
 }
 
@@ -741,7 +762,7 @@ function ubicar(pedido) {
 function guardarUrl() {
   const q = new URLSearchParams();
   if (S.sel.lugar && S.lugar) { q.set('lugar', S.lugar.nombre); q.set('lat', S.lugar.lat.toFixed(3)); q.set('lng', S.lugar.lng.toFixed(3)); }
-  else if (S.sel.tipo === 'prov' && !S.sel.yo) q.set('prov', S.sel.id); else if (S.sel.tipo === 'region') q.set('region', S.sel.id);
+  else if (S.sel.tipo === 'prov' && !S.sel.yo) q.set('prov', S.sel.id); else if (S.sel.tipo === 'region' && S.sel.id !== 'norte') q.set('region', S.sel.id); else if (S.sel.tipo === 'pais') q.set('region', 'pais');
   if (S.capa !== 'sat') q.set('capa', S.capa);
   const u = location.pathname + (q.toString() ? '?' + q : '') + location.hash;
   try { history.replaceState(null, '', u); } catch (e) { /* sin historial */ }
@@ -751,6 +772,7 @@ function leerUrl() {
   if (q.get('capa') === 'torm') S.capa = 'lluvia'; else if (CAPAS.some(c => c.k === q.get('capa'))) S.capa = q.get('capa');
   if (q.get('prov') && provPor(q.get('prov'))) S.sel = { tipo: 'prov', id: q.get('prov') };
   else if (['norte', 'centro', 'sur'].includes(q.get('region'))) S.sel = { tipo: 'region', id: q.get('region') };
+  else if (q.get('region') === 'pais') S.sel = { tipo: 'pais', id: 'pais' };
   const la = +q.get('lat'), lo = +q.get('lng');
   if (q.get('lugar') && la && lo && la > -60 && la < -15 && lo > -80 && lo < -50) S.lugarUrl = { lat: la, lng: lo, nombre: q.get('lugar').slice(0, 60), sub: '' };
 }
@@ -888,7 +910,8 @@ async function compartir() {
     const fem = { amarillo: 'amarilla', naranja: 'naranja', rojo: 'roja' }, masc = { amarillo: 'amarillo', naranja: 'naranja', rojo: 'rojo' };
     titulo = aviso.fuente === 'pronostico' ? `Aviso ${masc[aviso.nivel] || ''} · ${ev}` : aviso.fuente === 'obs' ? `Observado · ${ev}` : `Alerta ${fem[aviso.nivel] || ''} · ${ev}`;
     titulo = titulo.replace(/\s+·/, ' ·');
-    sub = `${nombreSel()}${aviso.fuente === 'pronostico' ? ' · ' + aviso.txt : aviso.hasta ? ' · hasta ' + fH(aviso.hasta) : ''}${aviso.fuente === 'pronostico' || aviso.fuente === 'obs' ? '' : ' · SMN'}`;
+    const donde = (aviso.fuente === 'pronostico' ? aviso.provs : aviso.fuente === 'obs' ? '' : provsAlerta(aviso)) || nombreSel();
+    sub = `${donde}${aviso.fuente === 'pronostico' ? ' · ' + aviso.txt : aviso.hasta ? ' · hasta ' + fH(aviso.hasta) : ''}${aviso.fuente === 'pronostico' || aviso.fuente === 'obs' ? '' : ' · SMN'}`;
   } else {
     colT = '#eef2f6'; icono(x, cp.ico, 60, 62, 64, '#4cb4ff');
     titulo = `${cp.nom} · ${nombreSel()}`; sub = `${cp.tit}${hora} · sin alertas vigentes`;
@@ -996,7 +1019,8 @@ async function iniciar() {
   capaAnim = new CapaAnim(); capaAnim.addTo(map);
   elegir(S.sel, S.sel.tipo !== 'pais');
   await refrescar();
-  if (S.lugarUrl) elegirLugar(S.lugarUrl); else { encuadrarSel(); ubicar(false); }
+  if (S.lugarUrl) elegirLugar(S.lugarUrl); else encuadrarSel();
+  ubicar(false);
   setInterval(refrescar, 15 * 60e3);
   window.__inicio = { anim: () => capaAnim, sat: () => satCuadros.map(c => c.t.toISOString()), satLienzo: () => satCuadros.length ? satCuadros[satCuadros.length - 1].canvas : null, S, elegir, irHora, OBS: () => OBS, prox: () => prox24(puntoRef()), compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
 }

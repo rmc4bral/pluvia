@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.55 · rodma.dev
+ * Pluvia v1.56 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.55 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.56 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -386,7 +386,7 @@ function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satel
 function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
 /* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
 function pedir(string $url, int $espera = 20): array {
-    $ua = 'Pluvia/1.55 (clima; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.56 (clima; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
@@ -491,7 +491,7 @@ if ($accion === 'satImagen' && $metodo === 'GET') {
 
 function url_meteo(): string { return getenv('PLUVIA_OPENMETEO') ?: 'https://api.open-meteo.com/v1/forecast'; }
 if ($accion === 'climaPais' && $metodo === 'GET') {
-    $d = cache_pub('clima-pais', 1800, function () {
+    $d = cache_pub('clima-pais2', 1800, function () {
         $pts = json_decode((string)@file_get_contents(__DIR__ . '/geo/puntos.json'), true);
         if (!is_array($pts) || !$pts) return null;
         // también se pronostica sobre cada aeropuerto, para comparar el modelo con lo observado
@@ -518,7 +518,7 @@ if ($accion === 'climaPais' && $metodo === 'GET') {
             $out[] = ['id' => $p['id'], 'lat' => $p['lat'], 'lng' => $p['lng'], 'prov' => $p['prov'], 'cap' => $p['cap'] ?? null] + (!empty($p['aero']) ? ['aero' => 1] : []) + [
                 't' => $c['temperature_2m'] ?? null, 'st' => $c['apparent_temperature'] ?? null, 'h' => $c['relative_humidity_2m'] ?? null, 'pp' => $c['precipitation'] ?? 0,
                 'wc' => $c['weather_code'] ?? 0, 'v' => $c['wind_speed_10m'] ?? 0, 'r' => $c['wind_gusts_10m'] ?? 0, 'dir' => $c['wind_direction_10m'] ?? 0,
-                'cape' => $c['cape'] ?? 0, 'dia' => $c['is_day'] ?? 1,
+                'cape' => $c['cape'] ?? 0, 'dia' => $c['is_day'] ?? 1, 'el' => isset($r['elevation']) ? (int)round($r['elevation']) : null,
                 'd' => array_map(null, $dd['weather_code'] ?? [], $dd['precipitation_sum'] ?? [], $dd['precipitation_probability_max'] ?? [], $dd['temperature_2m_max'] ?? [], $dd['temperature_2m_min'] ?? [], $dd['wind_gusts_10m_max'] ?? []),
                 // por hora, 48 h: temperatura, lluvia, probabilidad, código, ráfagas, dirección y velocidad del viento
                 'hs' => [$r1($hh['temperature_2m'] ?? []), $r1($hh['precipitation'] ?? []), $r0($hh['precipitation_probability'] ?? []), $r0($hh['weather_code'] ?? []), $r0($hh['wind_gusts_10m'] ?? []), $r0($hh['wind_direction_10m'] ?? []), $r0($hh['wind_speed_10m'] ?? [])]];

@@ -1,6 +1,6 @@
 # Pluvia · rodma.dev — reglas de seguridad del sitio
 Options -Indexes
-DirectoryIndex index.html
+DirectoryIndex inicio.html
 AddType application/manifest+json .webmanifest
 <IfModule LiteSpeed>
   CacheLookup off
@@ -10,9 +10,13 @@ AddType application/manifest+json .webmanifest
   RewriteCond %{HTTPS} !=on
   RewriteCond %{HTTP:X-Forwarded-Proto} !=https
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+  # rutas: / es la página de inicio; /login y /dashboard abren la app; /terminos los términos
+  RewriteRule ^(login|dashboard|terminos)/$ /$1 [L,R=301]
+  RewriteRule ^(login|dashboard)$ index.html [L]
+  RewriteRule ^terminos$ terminos.html [L]
   # archivos internos: repositorio, notas y datos
   RewriteRule (^|/)\.git(/|$) - [F,L]
-  RewriteRule ^(README\.md|\.gitignore|datos/.*)$ - [F,L]
+  RewriteRule ^(README\.md|\.gitignore|datos/.*|cron/.*)$ - [F,L]
 </IfModule>
 <IfModule mod_headers.c>
   Header always set Strict-Transport-Security "max-age=31536000"

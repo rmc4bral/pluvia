@@ -355,6 +355,7 @@ body.bloq .vista,body.bloq .estad,body.bloq .pie{visibility:hidden}
 .lg-btn:disabled{opacity:.6;cursor:wait}
 .lg-cookie{margin:0;color:var(--dim);font-size:var(--f1)}
 .lg-pie{margin:0;text-align:center;color:var(--dim);font-size:var(--f1);letter-spacing:.02em}
+.lg-pie a{color:var(--mut)}.lg-pie a:hover{color:var(--ink)}
 
 /* ---------- vista 3D ---------- */
 .v3d{position:absolute;inset:0;z-index:700;background:radial-gradient(120% 90% at 50% 20%,#1b2633 0%,#0b0e12 70%);overflow:hidden}

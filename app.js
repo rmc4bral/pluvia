@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.46';
+const VERSION = '1.47';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -98,7 +98,7 @@ async function cargar() {
       else await pantallaLogin({ sinConexion: true });
     } else if (se) {
       servidor = true;
-      if (!se.logueado) await pantallaLogin(se); else { USUARIO = se.usuario; SES = { rol: se.rol, recordar: se.recordar }; }
+      if (!se.logueado) await pantallaLogin(se); else { USUARIO = se.usuario; SES = { rol: se.rol, recordar: se.recordar }; ruta('dashboard'); }
       try {
         const r = await api('leer');
         if (r.status === 401) { await pantallaLogin({ vencida: true }); const r2 = await api('leer'); if (r2.ok) { const j = await r2.json(); if (!j.vacio) DB = norm(j); } }
@@ -121,9 +121,15 @@ async function cargar() {
   document.body.classList.remove('bloq');
 }
 
+/* ================= rutas: / es la página de inicio, /login y /dashboard son la app =================
+   Solo en pluvia.acopia.app (o un servidor de prueba en la raíz); en otras copias no se toca la dirección. */
+const conRutas = () => location.protocol.startsWith('http') && /^\/(login|dashboard|index\.html)?$/.test(location.pathname);
+function ruta(r) { if (conRutas() && location.pathname !== '/' + r) seguro(() => history.replaceState(null, '', '/' + r + location.search + location.hash)); }
+
 /* ================= inicio de sesión · rodma.dev ================= */
 function pantallaLogin(op = {}) {
   return new Promise(resolve => {
+    ruta('login');
     document.body.classList.add('bloq');
     let el = $('#login'); if (!el) { el = document.createElement('div'); el.id = 'login'; el.className = 'login'; document.body.appendChild(el); }
     const inicial = !!op.sinUsuarios;
@@ -145,7 +151,7 @@ function pantallaLogin(op = {}) {
         <button class="btn-p lg-btn" type="submit" id="lgBtn">${inicial ? 'Crear usuario e ingresar' : 'Ingresar'}</button>
         <p class="lg-cookie">Usamos una única cookie necesaria para mantener tu sesión. No usamos cookies de seguimiento.</p>
       </form>
-      <p class="lg-pie">rodma.dev · Pluvia v${VERSION}</p>
+      <p class="lg-pie">${conRutas() ? '<a href="/">Volver al inicio</a> · ' : ''}rodma.dev · Pluvia v${VERSION}</p>
     </main>`;
     el.hidden = false;
     const err = t => { $('#lgErr').textContent = t || ''; };
@@ -173,7 +179,7 @@ function pantallaLogin(op = {}) {
         if (r.ok && j.ok) {
           USUARIO = j.usuario; SES = { rol: j.rol, recordar: j.recordar }; ls.set(LS_USR, j.usuario);
           if (recordar) ls.set(LS_OFF, String(Date.now() + 30 * 864e5)); else ls.del(LS_OFF);
-          el.hidden = true; el.innerHTML = ''; resolve(); return;
+          el.hidden = true; el.innerHTML = ''; ruta('dashboard'); resolve(); return;
         }
         if (r.status === 429 || j.espera) err(`Demasiados intentos. Probá de nuevo en ${Math.max(1, Math.ceil((j.espera || 900) / 60))} min.`);
         else if (j.error === 'codigo') err('El código de activación no es correcto');
@@ -190,7 +196,7 @@ async function cerrarSesion() {
   if (servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; await subir(0); }
   try { await api('salir', {}); } catch (e) { /* igual se limpia */ }
   [LS_DATOS, LS_PEND, LS_OFF].forEach(k => ls.del(k));
-  location.replace(location.pathname);
+  location.replace(conRutas() ? '/login' : location.pathname);
 }
 const iniciales = u => { const p = String(u || '?').split(/[._-]+/).filter(Boolean); return (p.length > 1 ? p[0][0] + p[1][0] : String(u || '?').slice(0, 2)).toUpperCase(); };
 function botonAjustes() { const b = $('#ajBtn'); if (b) b.hidden = servidor || !esAdmin(); }
@@ -1889,7 +1895,7 @@ function cerrarV3() {
 /* ================= traslado desde GitHub Pages a pluvia.acopia.app =================
    La versión de GitHub abre la web nueva; ahí se inicia sesión y los datos pasan de una ventana
    a la otra con postMessage, solo entre esos dos orígenes. El servidor no acepta pedidos de otros sitios. */
-const DESTINO = 'https://pluvia.acopia.app/';
+const DESTINO = 'https://pluvia.acopia.app/dashboard';
 const ORIGEN_DEST = new URL(DESTINO).origin;
 const ORIGEN_GH = ls.get('pluvia.origenGithub') || 'https://rmc4bral.github.io';
 const enGithub = () => location.hostname.endsWith('github.io') || ls.get('pluvia.forzarMigrar') === '1';

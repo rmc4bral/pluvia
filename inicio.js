@@ -1,0 +1,448 @@
+/* Pluvia · página de inicio · rodma.dev
+ * Mapa del clima de Argentina: grilla nacional de Open-Meteo (consultada por el servidor y compartida),
+ * alertas oficiales del SMN (feed CAP), satélite GOES-East de NASA GIBS, filtros por región y provincia,
+ * ubicación del visitante e imagen para compartir con la marca de agua de Pluvia.
+ */
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf1 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+const n1 = v => nf1.format(Math.round((v || 0) * 10) / 10);
+const n0 = v => String(Math.round(v || 0));
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const REG = { pais: 'Argentina', norte: 'Región norte', centro: 'Región centro', sur: 'Región sur' };
+const REG_DESC = { norte: 'NOA y NEA', centro: 'Cuyo y región pampeana', sur: 'Patagonia' };
+
+/* ---------- clima: descripciones e íconos (códigos WMO) ---------- */
+const WX = { 0: ['Despejado', 'sol'], 1: ['Mayormente despejado', 'sol'], 2: ['Parcialmente nublado', 'nub-sol'], 3: ['Nublado', 'nube'], 45: ['Niebla', 'niebla'], 48: ['Niebla con escarcha', 'niebla'], 51: ['Llovizna débil', 'llovizna'], 53: ['Llovizna', 'llovizna'], 55: ['Llovizna intensa', 'llovizna'], 56: ['Llovizna helada', 'llovizna'], 57: ['Llovizna helada', 'llovizna'], 61: ['Lluvia débil', 'lluvia'], 63: ['Lluvia', 'lluvia'], 65: ['Lluvia fuerte', 'lluvia'], 66: ['Lluvia helada', 'lluvia'], 67: ['Lluvia helada', 'lluvia'], 71: ['Nevada débil', 'nieve'], 73: ['Nevada', 'nieve'], 75: ['Nevada fuerte', 'nieve'], 77: ['Granos de nieve', 'nieve'], 80: ['Chaparrones', 'lluvia'], 81: ['Chaparrones', 'lluvia'], 82: ['Chaparrones fuertes', 'lluvia'], 85: ['Chaparrones de nieve', 'nieve'], 86: ['Chaparrones de nieve', 'nieve'], 95: ['Tormenta', 'tormenta'], 96: ['Tormenta con granizo', 'tormenta'], 99: ['Tormenta con granizo', 'tormenta'] };
+const wx = c => WX[c] || WX[3];
+const SEV = c => c >= 95 ? 6 : c >= 80 ? 4 : c >= 71 ? 4 : c >= 61 ? 3 : c >= 51 ? 2 : c >= 45 ? 1.5 : c >= 3 ? 1 : 0;
+const icoWx = (c, dia = 1) => { let k = wx(c)[1]; if (!dia) { if (k === 'sol') k = 'luna'; if (k === 'nub-sol') k = 'nub-luna'; } return `<svg class="wx" aria-hidden="true"><use href="#w-${k}"/></svg>`; };
+const FOTO = { sol: '1754764979352-ed7ce14dc545', 'nub-sol': '1751398695966-6d04816633b6', nube: '1560928863-e140ee0fc733', llovizna: '1560928863-e140ee0fc733', lluvia: '1754215624552-41ff8ad1819b', tormenta: '1516490981167-dc990a242afe', niebla: '1649530750638-c99f6a623bd5', nieve: '1768215241564-cee8a532c772', 'sol-noche': '1768467040818-3594e3f7ef4f', 'nub-sol-noche': '1572183038168-fd699d68dbc4' };
+
+/* ---------- capas del mapa con escalas de color meteorológicas ---------- */
+const CAPAS = [
+  { k: 'lluvia', nom: 'Lluvia', ico: 'i-drop', col: '#4cb4ff', tit: 'Lluvia prevista hoy', u: 'mm', val: p => p.d[0] ? p.d[0][1] : 0,
+    esc: [[0, 'rgba(198,224,246,0)'], [0.5, 'rgba(198,224,246,.55)'], [2, '#9fcbef'], [5, '#4a96d9'], [10, '#2b79c6'], [20, '#11478d'], [40, '#6a3fa0'], [70, '#c2185b']], marcas: [0, 5, 10, 20, 40, 70] },
+  { k: 'temp', nom: 'Temperatura', ico: 'i-temp', col: '#f39c3d', tit: 'Temperatura actual', u: '°', val: p => p.t,
+    esc: [[-10, '#7b4fa8'], [0, '#3d6fd1'], [8, '#3aa6d6'], [14, '#43c29a'], [20, '#a8d34c'], [25, '#f4d03f'], [30, '#f39c3d'], [35, '#e8554e'], [40, '#a3123a']], marcas: [-10, 0, 10, 20, 30, 40] },
+  { k: 'viento', nom: 'Viento', ico: 'i-wind', col: '#43c29a', tit: 'Ráfagas máximas hoy', u: 'km/h', val: p => p.d[0] ? p.d[0][5] : p.r,
+    esc: [[0, '#24507d'], [20, '#2f7fb0'], [40, '#43c29a'], [60, '#f4d03f'], [80, '#f39c3d'], [100, '#e8554e'], [130, '#a3123a']], marcas: [0, 20, 40, 60, 80, 100, 130] },
+  { k: 'hum', nom: 'Humedad', ico: 'i-hum', col: '#4a96d9', tit: 'Humedad relativa', u: '%', val: p => p.h,
+    esc: [[10, '#c79a5b'], [30, '#d8c27a'], [50, '#8fc4a8'], [70, '#4a96d9'], [90, '#1b5eab'], [100, '#11478d']], marcas: [10, 30, 50, 70, 90, 100] },
+  { k: 'torm', nom: 'Tormentas', ico: 'i-bolt', col: '#f4b23f', tit: 'Energía para tormentas (CAPE)', u: 'J/kg', val: p => Math.max(p.cape || 0, [95, 96, 99].includes(p.wc) ? 1500 : 0),
+    esc: [[0, 'rgba(244,226,122,0)'], [250, 'rgba(244,226,122,.45)'], [1000, '#f4b23f'], [2000, '#e8554e'], [3000, '#b03a8f'], [4500, '#6a2fa0']], marcas: [0, 1000, 2000, 3000, 4500] },
+  { k: 'granizo', nom: 'Granizo', ico: 'i-hail', col: '#cfe8ff', tit: 'Granizo pronosticado', u: '', val: p => granizo(p) },
+  { k: 'sat', nom: 'Satélite', ico: 'i-sat', col: '#cfd8e3', tit: 'Satélite GOES-East · infrarrojo', u: '' }
+];
+const granizo = p => (p.d[0] && [96, 99].includes(p.d[0][0])) ? 2 : (p.d[1] && [96, 99].includes(p.d[1][0])) ? 1 : 0;
+
+/* ---------- estado ---------- */
+const S = { capa: 'lluvia', sel: { tipo: 'pais', id: 'pais' }, yo: null, yoProv: null };
+let PROV = null, CLIMA = { puntos: [] }, ALERTAS = [], map, capaCalor, gProv, gAl, gEtq, gYo, capaSat, mascara;
+
+/* ---------- utilidades de color ---------- */
+function hexRgba(c) {
+  if (c.startsWith('rgba')) { const m = c.match(/[\d.]+/g).map(Number); return m; }
+  const h = c.replace('#', ''); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), 1];
+}
+function colorEn(esc, v) {
+  if (v == null || isNaN(v)) return [0, 0, 0, 0];
+  if (v <= esc[0][0]) return hexRgba(esc[0][1]);
+  for (let i = 1; i < esc.length; i++) if (v <= esc[i][0]) {
+    const [a, ca] = esc[i - 1], [b, cb] = esc[i], t = (v - a) / (b - a), A = hexRgba(ca), B = hexRgba(cb);
+    return A.map((x, k) => x + (B[k] - x) * t);
+  }
+  return hexRgba(esc[esc.length - 1][1]);
+}
+const capaDe = k => CAPAS.find(c => c.k === k);
+
+/* ---------- interpolación (inversa de la distancia) ---------- */
+function idw(lat, lng, pts, val) {
+  let sw = 0, s = 0;
+  const cl = Math.cos(lat * Math.PI / 180);
+  for (const p of pts) {
+    const v = val(p); if (v == null || isNaN(v)) continue;
+    const dx = (p.lng - lng) * cl, dy = p.lat - lat, d2 = dx * dx + dy * dy;
+    if (d2 < 1e-6) return v;
+    const w = 1 / (d2 * d2); sw += w; s += w * v;
+  }
+  return sw ? s / sw : null;
+}
+
+/* ---------- capa de calor recortada a la Argentina ---------- */
+const CapaCalor = L.Layer.extend({
+  onAdd(m) { this._m = m; this._c = L.DomUtil.create('canvas', 'i-calor leaflet-zoom-hide'); this._c.style.opacity = .78; m.getPanes().overlayPane.appendChild(this._c); m.on('moveend zoomend resize', this.dibujar, this); this.dibujar(); },
+  onRemove(m) { m.off('moveend zoomend resize', this.dibujar, this); this._c.remove(); },
+  dibujar() {
+    const m = this._m, c = this._c, sz = m.getSize(), cp = capaDe(S.capa);
+    L.DomUtil.setPosition(c, m.containerPointToLayerPoint([0, 0]));
+    c.width = sz.x; c.height = sz.y;
+    const ctx = c.getContext('2d'); ctx.clearRect(0, 0, sz.x, sz.y);
+    if (!cp || !cp.esc || !CLIMA.puntos.length || !PROV) return;
+    const paso = 7, w = Math.ceil(sz.x / paso), h = Math.ceil(sz.y / paso);
+    const off = document.createElement('canvas'); off.width = w; off.height = h;
+    const oc = off.getContext('2d'), img = oc.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const ll = m.containerPointToLatLng([x * paso + paso / 2, y * paso + paso / 2]);
+      if (ll.lat > -21 || ll.lat < -56 || ll.lng < -75 || ll.lng > -52) continue;
+      const col = colorEn(cp.esc, idw(ll.lat, ll.lng, CLIMA.puntos, cp.val)), i = (y * w + x) * 4;
+      img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = Math.round((col[3] ?? 1) * 255);
+    }
+    oc.putImageData(img, 0, 0);
+    ctx.save(); ctx.beginPath();
+    PROV.features.forEach(f => anillos(f).forEach(r => r.forEach((q, i) => { const p = m.latLngToContainerPoint([q[1], q[0]]); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); })));
+    ctx.clip(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(off, 0, 0, w * paso, h * paso); ctx.restore();
+  }
+});
+const anillos = f => f.geometry.type === 'Polygon' ? [f.geometry.coordinates[0]] : f.geometry.coordinates.map(p => p[0]);
+
+/* ---------- mapa ---------- */
+function iniciarMapa() {
+  map = L.map('imap', { zoomControl: false, attributionControl: false, minZoom: 3, maxZoom: 11, worldCopyJump: false, zoomSnap: .25 });
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, className: 'base-gris' }).addTo(map);
+  map.createPane('sat').style.zIndex = 390;
+  map.createPane('nombres').style.zIndex = 620; map.getPane('nombres').style.pointerEvents = 'none';
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, pane: 'nombres', opacity: .55 }).addTo(map);
+  encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
+  $('#bMas').onclick = () => map.zoomIn(); $('#bMenos').onclick = () => map.zoomOut();
+  map.on('zoomend', () => pintarEtiquetas());
+}
+function encuadrar(b) {
+  const ancho = innerWidth > 900;
+  map.fitBounds(b, { paddingTopLeft: [ancho ? 30 : 10, ancho ? 120 : 110], paddingBottomRight: [ancho ? 400 : 10, ancho ? 120 : 60], animate: !!map._loaded });
+}
+function dibujarProvincias() {
+  const todos = PROV.features.flatMap(anillos).map(r => r.map(q => [q[1], q[0]]));
+  mascara = L.polygon([[[-89, -179], [-89, 179], [89, 179], [89, -179]], ...todos], { stroke: false, fillColor: '#06080b', fillOpacity: .6, interactive: false, className: 'i-pais' }).addTo(map);
+  gProv = L.geoJSON(PROV, {
+    style: () => ({ color: '#ffffff', weight: .7, opacity: .28, fillOpacity: 0 }),
+    onEachFeature: (f, l) => {
+      l.on('click', () => elegir({ tipo: 'prov', id: f.properties.id }));
+      l.bindTooltip(esc(f.properties.nombre), { sticky: true, className: 'i-tt', direction: 'top', opacity: 1 });
+    }
+  }).addTo(map);
+  gAl = L.layerGroup().addTo(map); gEtq = L.layerGroup().addTo(map); gYo = L.layerGroup().addTo(map);
+}
+function resaltar() {
+  const ids = provsSel();
+  gProv.eachLayer(l => {
+    const on = S.sel.tipo !== 'pais' && ids.includes(l.feature.properties.id);
+    l.setStyle(on ? { color: '#4cb4ff', weight: 2, opacity: .95, fillColor: '#4cb4ff', fillOpacity: .05 } : { color: '#ffffff', weight: .7, opacity: S.sel.tipo === 'pais' ? .28 : .16, fillOpacity: 0 });
+    if (on) l.bringToFront();
+  });
+}
+const provsSel = () => S.sel.tipo === 'pais' ? PROV.features.map(f => f.properties.id) : S.sel.tipo === 'region' ? PROV.features.filter(f => f.properties.region === S.sel.id).map(f => f.properties.id) : [S.sel.id];
+const provPor = id => PROV.features.find(f => f.properties.id === id);
+
+/* ---------- etiquetas de valores sobre el mapa ---------- */
+function pintarEtiquetas() {
+  if (!gEtq) return;
+  gEtq.clearLayers();
+  const cp = capaDe(S.capa); if (!cp || !cp.val) return;
+  const z = map.getZoom(), ids = provsSel();
+  CLIMA.puntos.forEach(p => {
+    if (!p.cap && z < 6) return;
+    if (S.capa === 'granizo') {
+      const g = granizo(p); if (!g) return;
+      L.marker([p.lat, p.lng], { interactive: false, icon: L.divIcon({ className: 'v-pt', html: `<span style="color:#dff1ff"><svg style="width:20px;height:20px"><use href="#i-hail"/></svg><small>${g === 2 ? 'hoy' : 'mañana'}</small></span>`, iconSize: [0, 0] }) }).addTo(gEtq);
+      return;
+    }
+    const v = cp.val(p); if (v == null) return;
+    const txt = cp.k === 'temp' ? `${n0(v)}°` : cp.k === 'lluvia' ? (v >= .1 ? `${n1(v)}` : '') : cp.k === 'torm' ? (v >= 250 ? n0(v) : '') : n0(v);
+    if (!txt) return;
+    const dim = S.sel.tipo !== 'pais' && !ids.includes(p.prov) ? ' style="opacity:.45"' : '';
+    L.marker([p.lat, p.lng], { interactive: false, icon: L.divIcon({ className: 'v-pt', html: `<span${dim}>${txt}${p.cap && z >= 5 ? `<small>${esc(p.cap)}</small>` : ''}</span>`, iconSize: [0, 0] }) }).addTo(gEtq);
+  });
+}
+
+/* ---------- alertas del SMN sobre el mapa ---------- */
+const COL_AL = { amarillo: '#ffc94a', naranja: '#ff9a3d', rojo: '#ff5b5b', info: '#4cb4ff' };
+function dibujarAlertas() {
+  gAl.clearLayers();
+  ALERTAS.forEach(a => a.areas.forEach(ar => ar.polis.forEach(pg => {
+    L.polygon(pg, { color: COL_AL[a.nivel] || '#4cb4ff', weight: 1.3, opacity: .9, fillOpacity: .16, dashArray: a.tipo === 'acp' ? '4 4' : null, interactive: true })
+      .bindTooltip(`<b>${esc(cap(String(a.evento || '').toLowerCase()))}</b> · ${esc(a.nivel)}<br>${esc(ar.desc)}`, { sticky: true, className: 'i-tt', opacity: 1 })
+      .addTo(gAl);
+  })));
+}
+/* qué provincias toca cada alerta (una sola vez por carga) */
+function provinciasDeAlertas() {
+  ALERTAS.forEach(a => {
+    a.provs = new Set();
+    a.areas.forEach(ar => ar.polis.forEach(pg => {
+      let poly; try { poly = turf.polygon([pg.map(q => [q[1], q[0]]).concat(pg[0][0] === pg[pg.length - 1][0] && pg[0][1] === pg[pg.length - 1][1] ? [] : [[pg[0][1], pg[0][0]]])]); } catch (e) { return; }
+      PROV.features.forEach(f => { if (!a.provs.has(f.properties.id)) { try { if (turf.booleanIntersects(poly, f)) a.provs.add(f.properties.id); } catch (e) { /* geometría inválida */ } } });
+    }));
+  });
+}
+const alertaEnPunto = (a, lat, lng) => a.areas.some(ar => ar.polis.some(pg => { let c = false; for (let i = 0, j = pg.length - 1; i < pg.length; j = i++) { const [yi, xi] = pg[i], [yj, xj] = pg[j]; if ((yi > lat) !== (yj > lat) && lng < (xj - xi) * (lat - yi) / ((yj - yi) || 1e-12) + xi) c = !c; } return c; }));
+
+/* ---------- panel: clima de la selección ---------- */
+function puntosSel() { const ids = provsSel(); return CLIMA.puntos.filter(p => ids.includes(p.prov)); }
+function puntoRef() {
+  if (S.sel.yo && S.yo) { let mejor = null, dm = 1e9; CLIMA.puntos.forEach(p => { const d = Math.hypot(p.lat - S.yo.lat, (p.lng - S.yo.lng) * .82); if (d < dm) { dm = d; mejor = p; } }); return mejor; }
+  const ps = puntosSel(); if (!ps.length) return null;
+  if (S.sel.tipo === 'prov') return ps.find(p => p.cap) || ps[0];
+  return ps.slice().sort((a, b) => SEV(b.wc) - SEV(a.wc) || (b.d[0]?.[1] || 0) - (a.d[0]?.[1] || 0))[0];
+}
+function nombreSel() {
+  if (S.sel.yo) return 'Tu ubicación';
+  if (S.sel.tipo === 'prov') { const f = provPor(S.sel.id); return f ? f.properties.nombre : ''; }
+  return REG[S.sel.id];
+}
+function pintarAhora() {
+  const p = puntoRef(), el = $('#ahora');
+  if (!p) { el.innerHTML = `<div class="i-lugar"><svg><use href="#i-pin"/></svg>${esc(nombreSel())}</div><h2>Cargando el clima…</h2>`; return; }
+  const ps = S.sel.tipo === 'prov' || S.sel.yo ? [p] : puntosSel();
+  const max = f => Math.max(...ps.map(f)), prom = f => ps.reduce((s, x) => s + (f(x) || 0), 0) / ps.length;
+  const k = wx(p.wc)[1], dia = !!p.dia, foto = (!dia && FOTO[k + '-noche']) || FOTO[k] || FOTO.nube;
+  const lluviaHoy = max(x => x.d[0]?.[1] || 0), rafagas = max(x => x.d[0]?.[5] || x.r || 0), hum = prom(x => x.h);
+  const sub = S.sel.yo ? (S.yoProv ? provPor(S.yoProv)?.properties.nombre : '') : S.sel.tipo === 'prov' ? (p.cap || '') : REG_DESC[S.sel.id] || 'todo el país';
+  let fx = `<div class="foto" style="background-image:url('https://images.unsplash.com/photo-${foto}?auto=format&fit=crop&w=760&h=520&q=62')"></div>`;
+  if (['lluvia', 'llovizna', 'tormenta'].includes(k)) { const n = k === 'llovizna' ? 18 : 34; for (let i = 0; i < n; i++) fx += `<i class="gota" style="--x:${(Math.random() * 110 - 5).toFixed(1)}%;--l:${(10 + Math.random() * 14).toFixed(0)}px;--t:${(.6 + Math.random() * .6).toFixed(2)}s;--r:-${(Math.random() * 2).toFixed(2)}s;--o:${(.3 + Math.random() * .5).toFixed(2)};--dx:-${(p.v / 3).toFixed(0)}px"></i>`; }
+  if (k === 'tormenta') fx += '<i class="rayo"></i>';
+  if (k === 'sol' && dia) fx += '<i class="sol"></i>';
+  const dias = (p.d || []).slice(0, 3).map((d, i) => { const f = new Date(); f.setDate(f.getDate() + i); return `<div><small>${i ? cap(DIAS[f.getDay()]) : 'Hoy'}</small>${icoWx(d[0])}<b class="num">${n0(d[3])}° <small>${n0(d[4])}°</small></b>${d[1] >= .1 ? `<span class="ll num">${n1(d[1])} mm</span>` : ''}</div>`; }).join('');
+  el.innerHTML = `<div class="fx">${fx}<i class="velo"></i></div>
+    <div class="i-lugar"><svg><use href="#${S.sel.yo ? 'i-loc' : 'i-pin'}"/></svg>${esc(nombreSel())}${sub ? ' · ' + esc(sub) : ''}</div>
+    <div class="i-temp"><b class="num">${n0(p.t)}°</b><span><strong>${esc(wx(p.wc)[0])}</strong><small>Sensación ${n0(p.st)}° · Máx ${n0(p.d[0]?.[3])}° Mín ${n0(p.d[0]?.[4])}°</small></span></div>
+    <div class="i-datos">
+      <div><svg><use href="#i-drop"/></svg><b class="num">${n1(lluviaHoy)}</b><small>mm hoy</small></div>
+      <div><svg><use href="#i-wind"/></svg><b class="num">${n0(rafagas)}</b><small>km/h ráfagas</small></div>
+      <div><svg><use href="#i-hum"/></svg><b class="num">${n0(hum)}%</b><small>humedad</small></div>
+      <div><svg><use href="#i-bolt"/></svg><b class="num">${n0(max(x => x.cape || 0))}</b><small>J/kg CAPE</small></div>
+    </div>
+    <div class="i-dias">${dias}</div>`;
+}
+
+/* ---------- panel: alertas de la selección ---------- */
+const PESO = { rojo: 3, naranja: 2, amarillo: 1, info: 0 };
+function avisosPronostico(ps) {
+  const out = [], tope = (f, us, nom, uni, k) => { const v = Math.max(0, ...ps.map(f)); const n = us.reduce((a, u, i) => v >= u ? i + 1 : a, 0); if (n) out.push({ evento: nom, nivel: ['', 'amarillo', 'naranja', 'rojo'][n], txt: `${k} ${n0(v)} ${uni}`, fuente: 'pronostico' }); };
+  tope(p => p.d[0]?.[5] || 0, [65, 90, 120], 'Ráfagas', 'km/h', 'hasta');
+  tope(p => p.d[0]?.[1] || 0, [30, 60, 100], 'Lluvias intensas', 'mm', 'hasta');
+  tope(p => p.d[0]?.[3] ?? -99, [38, 40, 42], 'Calor extremo', '°C', 'máxima de');
+  const hel = Math.min(99, ...ps.map(p => p.d[0]?.[4] ?? 99)); if (hel <= 0) out.push({ evento: 'Helada', nivel: hel <= -6 ? 'rojo' : hel <= -3 ? 'naranja' : 'amarillo', txt: `mínima de ${n0(hel)} °C`, fuente: 'pronostico' });
+  const gr = ps.filter(p => granizo(p)); if (gr.length) out.push({ evento: 'Granizo', nivel: gr.some(p => granizo(p) === 2) ? 'naranja' : 'amarillo', txt: gr.some(p => granizo(p) === 2) ? 'tormentas con granizo hoy' : 'tormentas con granizo mañana', fuente: 'pronostico' });
+  return out;
+}
+function alertasSel() {
+  if (S.sel.yo && S.yo) return ALERTAS.filter(a => alertaEnPunto(a, S.yo.lat, S.yo.lng));
+  const ids = new Set(provsSel());
+  return ALERTAS.filter(a => [...(a.provs || [])].some(id => ids.has(id)));
+}
+const fH = t => { const d = new Date(t); if (isNaN(d)) return ''; const h = new Date(); const dd = d.toDateString() === h.toDateString() ? 'hoy' : d.toDateString() === new Date(h.getTime() + 864e5).toDateString() ? 'mañana' : `${d.getDate()} ${MES[d.getMonth()]}`; return `${dd} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function pintarAlertas() {
+  const smn = alertasSel().sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0));
+  const pron = avisosPronostico(S.sel.yo ? [puntoRef()].filter(Boolean) : puntosSel());
+  const it = a => a.fuente === 'pronostico'
+    ? `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(a.evento)} <em>${esc(a.nivel)}</em></b><small>Pronóstico · ${esc(a.txt)}</small></div></div>`
+    : `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(cap(String(a.evento || 'Alerta').toLowerCase()))} <em>${esc(a.nivel === 'info' ? 'informativa' : a.nivel)}</em></b><small>${a.tipo === 'acp' ? 'SMN · aviso a muy corto plazo' : 'SMN · alerta oficial'}${a.hasta ? ' · hasta ' + esc(fH(a.hasta)) : ''}</small>${a.descripcion ? `<p>${esc(String(a.descripcion).slice(0, 200))}${String(a.descripcion).length > 200 ? '…' : ''}</p>` : ''}</div></div>`;
+  const lista = smn.map(it).join('') + pron.map(it).join('');
+  $('#alertas').innerHTML = `<div class="cab"><b>Alertas · ${esc(nombreSel())}</b><small>${smn.length ? `${smn.length} del SMN` : 'SMN sin alertas'}</small></div>${lista || '<p class="al-vacia">Sin alertas ni avisos para esta zona.</p>'}
+    <div class="acc"><button id="bCompartir2"><svg><use href="#i-share"/></svg>Compartir</button><a href="https://www.smn.gob.ar/alertas" target="_blank" rel="noopener">Ver en el SMN</a></div>`;
+  $('#bCompartir2').onclick = compartir;
+}
+
+/* ---------- capas: selector y leyenda ---------- */
+function pintarCapas() {
+  $('#capas').innerHTML = CAPAS.map(c => `<button data-capa="${c.k}" class="${S.capa === c.k ? 'on' : ''}" style="--c:${c.col}" aria-pressed="${S.capa === c.k}"><svg><use href="#${c.ico}"/></svg>${c.nom}</button>`).join('');
+  $('#capas').querySelectorAll('button').forEach(b => b.onclick = () => { S.capa = b.dataset.capa; aplicarCapa(); guardarUrl(); });
+}
+function pintarLeyenda() {
+  const c = capaDe(S.capa), l = $('#leyenda');
+  const al = `<span class="al"><i style="background:#ffc94a"></i>Amarilla</span><span class="al"><i style="background:#ff9a3d"></i>Naranja</span><span class="al"><i style="background:#ff5b5b"></i>Roja</span>`;
+  if (c.esc) {
+    const min = c.esc[0][0], max = c.esc[c.esc.length - 1][0], grad = c.esc.map(([v, col]) => `${col} ${((v - min) / (max - min) * 100).toFixed(1)}%`).join(',');
+    l.innerHTML = `<div><b>${esc(c.tit)}</b><div class="barra" style="background:linear-gradient(90deg,${grad})"></div><div class="marcas num">${c.marcas.map(m => `<span>${m}</span>`).join('')}</div></div><span>${esc(c.u)}</span>${al}`;
+  } else l.innerHTML = `<b>${esc(c.tit)}</b>${al}`;
+}
+function aplicarCapa() {
+  pintarCapas(); pintarLeyenda();
+  if (capaSat) { map.removeLayer(capaSat); capaSat = null; }
+  if (S.capa === 'sat') {
+    const t = new Date(Date.now() - 40 * 60e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 10) * 10, 0, 0);
+    capaSat = L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png`, { pane: 'sat', maxNativeZoom: 7, opacity: .7 }).addTo(map);
+  }
+  if (capaCalor) capaCalor.dibujar();
+  pintarEtiquetas();
+}
+
+/* ---------- filtros ---------- */
+function elegir(sel, encuadre = true) {
+  S.sel = sel;
+  $('#fReg').querySelectorAll('button').forEach(b => b.classList.toggle('on', sel.tipo === 'pais' ? b.dataset.reg === 'pais' : sel.tipo === 'region' && b.dataset.reg === sel.id));
+  $('#fProv span').textContent = sel.tipo === 'prov' ? provPor(sel.id)?.properties.nombre || 'Provincia' : 'Provincia';
+  $('#fYo').classList.toggle('vivo', !!sel.yo);
+  $('#provLista').hidden = true; $('#fProv').setAttribute('aria-expanded', 'false');
+  resaltar(); pintarEtiquetas(); pintarAhora(); pintarAlertas();
+  if (encuadre) {
+    if (sel.tipo === 'pais') encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
+    else { const fs = provsSel().map(provPor).filter(Boolean); const b = turf.bbox({ type: 'FeatureCollection', features: fs }); encuadrar([[b[1], b[0]], [b[3], b[2]]]); }
+  }
+  guardarUrl();
+}
+function pintarListaProv() {
+  const grupo = r => PROV.features.filter(f => f.properties.region === r).sort((a, b) => a.properties.nombre.localeCompare(b.properties.nombre, 'es'));
+  $('#provLista').innerHTML = ['norte', 'centro', 'sur'].map(r => `<span class="grp">${REG[r]}</span>${grupo(r).map(f => { const p = CLIMA.puntos.find(x => x.prov === f.properties.id && x.cap); return `<button role="option" data-prov="${f.properties.id}" class="${S.sel.tipo === 'prov' && S.sel.id === f.properties.id ? 'on' : ''}">${esc(f.properties.nombre)}${p ? `<small class="num">${n0(p.t)}°</small>` : ''}</button>`; }).join('')}`).join('');
+  $('#provLista').querySelectorAll('[data-prov]').forEach(b => b.onclick = () => elegir({ tipo: 'prov', id: b.dataset.prov }));
+}
+function iniciarFiltros() {
+  $('#fReg').querySelectorAll('button').forEach(b => b.onclick = () => elegir(b.dataset.reg === 'pais' ? { tipo: 'pais', id: 'pais' } : { tipo: 'region', id: b.dataset.reg }));
+  $('#fProv').onclick = e => { e.stopPropagation(); const l = $('#provLista'); pintarListaProv(); l.hidden = !l.hidden; $('#fProv').setAttribute('aria-expanded', String(!l.hidden)); };
+  document.addEventListener('click', e => { if (!e.target.closest('#provLista') && !e.target.closest('#fProv')) $('#provLista').hidden = true; });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#provLista').hidden = true; });
+  $('#fYo').onclick = () => ubicar(true);
+  $('#bCompartir').onclick = compartir;
+}
+
+/* ---------- ubicación del visitante ---------- */
+function provDePunto(lat, lng) { const pt = turf.point([lng, lat]); const f = PROV.features.find(f => turf.booleanPointInPolygon(pt, f)); return f ? f.properties.id : null; }
+function ubicar(pedido) {
+  if (!navigator.geolocation) { if (pedido) toast('Este navegador no permite ubicar el equipo'); return; }
+  navigator.geolocation.getCurrentPosition(pos => {
+    S.yo = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    S.yoProv = provDePunto(S.yo.lat, S.yo.lng);
+    gYo.clearLayers(); L.marker([S.yo.lat, S.yo.lng], { interactive: false, icon: L.divIcon({ className: 'v-yo', html: '<i></i>', iconSize: [0, 0] }) }).addTo(gYo);
+    if (!S.yoProv) { if (pedido) toast('Tu ubicación está fuera de Argentina: se muestra todo el país'); return; }
+    const q = new URLSearchParams(location.search);
+    if (pedido || (!q.get('prov') && !q.get('region'))) elegir({ tipo: 'prov', id: S.yoProv, yo: true });
+  }, () => { if (pedido) toast('No se pudo obtener tu ubicación. Revisá el permiso del navegador.'); }, { enableHighAccuracy: false, timeout: 12000, maximumAge: 600000 });
+}
+
+/* ---------- enlace con la selección (para compartir) ---------- */
+function guardarUrl() {
+  const q = new URLSearchParams();
+  if (S.sel.tipo === 'prov' && !S.sel.yo) q.set('prov', S.sel.id); else if (S.sel.tipo === 'region') q.set('region', S.sel.id);
+  if (S.capa !== 'lluvia') q.set('capa', S.capa);
+  const u = location.pathname + (q.toString() ? '?' + q : '') + location.hash;
+  try { history.replaceState(null, '', u); } catch (e) { /* sin historial */ }
+}
+function leerUrl() {
+  const q = new URLSearchParams(location.search);
+  if (CAPAS.some(c => c.k === q.get('capa'))) S.capa = q.get('capa');
+  if (q.get('prov') && provPor(q.get('prov'))) S.sel = { tipo: 'prov', id: q.get('prov') };
+  else if (['norte', 'centro', 'sur'].includes(q.get('region'))) S.sel = { tipo: 'region', id: q.get('region') };
+}
+
+/* ---------- compartir: imagen con marca de agua de Pluvia ---------- */
+const LOGO_D = 'M95 365V278.75A35 35 0 0 1 151 250.75L230 310A100 100 0 1 0 290 130H95';
+function logo(ctx, x, y, s, col) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s / 395, s / 395); ctx.translate(-45, -33);
+  ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 70; ctx.lineJoin = 'round';
+  ctx.stroke(new Path2D(LOGO_D)); ctx.beginPath(); ctx.arc(95, 130, 35, 0, Math.PI * 2); ctx.fill(); ctx.fill(new Path2D('M366 366H424V304Z'));
+  ctx.restore();
+}
+async function compartir() {
+  if (!PROV) return;
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  await document.fonts.ready;
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#111a24'); g.addColorStop(1, '#07090c'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+  // proyección del recuadro del mapa
+  const fs = (S.sel.tipo === 'pais' ? PROV.features : provsSel().map(provPor)).filter(Boolean);
+  const bb = turf.bbox({ type: 'FeatureCollection', features: fs });
+  const box = { x: 60, y: 250, w: 960, h: 720 };
+  const my = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
+  const sx = box.w / ((bb[2] - bb[0]) * Math.PI / 180), sy = box.h / (my(bb[3]) - my(bb[1])), esc0 = Math.min(sx, sy) * .92;
+  const cx = (bb[0] + bb[2]) / 2, cy = (my(bb[1]) + my(bb[3])) / 2;
+  const P = (lng, lat) => [box.x + box.w / 2 + (lng - cx) * Math.PI / 180 * esc0, box.y + box.h / 2 - (my(lat) - cy) * esc0];
+  const inv = (px, py) => [cx + (px - box.x - box.w / 2) / esc0 * 180 / Math.PI, (Math.atan(Math.exp(cy - (py - box.y - box.h / 2) / esc0)) - Math.PI / 4) * 360 / Math.PI];
+  const camino = feats => { x.beginPath(); feats.forEach(f => anillos(f).forEach(r => r.forEach((q, i) => { const [a, b] = P(q[0], q[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); }))); };
+  x.save(); x.beginPath(); x.rect(box.x, box.y, box.w, box.h); x.clip();
+  camino(PROV.features); x.fillStyle = '#18222d'; x.fill();
+  // capa de clima interpolada
+  const cp = capaDe(S.capa);
+  if (cp.esc) {
+    const paso = 8, w = Math.ceil(box.w / paso), h = Math.ceil(box.h / paso), off = document.createElement('canvas'); off.width = w; off.height = h;
+    const oc = off.getContext('2d'), img = oc.createImageData(w, h);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const [lng, lat] = inv(box.x + i * paso + paso / 2, box.y + j * paso + paso / 2); const col = colorEn(cp.esc, idw(lat, lng, CLIMA.puntos, cp.val)), k = (j * w + i) * 4; img.data[k] = col[0]; img.data[k + 1] = col[1]; img.data[k + 2] = col[2]; img.data[k + 3] = Math.round((col[3] ?? 1) * 230); }
+    oc.putImageData(img, 0, 0);
+    x.save(); camino(PROV.features); x.clip(); x.imageSmoothingEnabled = true; x.drawImage(off, box.x, box.y, w * paso, h * paso); x.restore();
+  }
+  // alertas
+  const als = alertasSel();
+  als.forEach(a => a.areas.forEach(ar => ar.polis.forEach(pg => { x.beginPath(); pg.forEach((q, i) => { const [a2, b2] = P(q[1], q[0]); i ? x.lineTo(a2, b2) : x.moveTo(a2, b2); }); x.closePath(); x.fillStyle = (COL_AL[a.nivel] || '#4cb4ff') + '33'; x.fill(); x.lineWidth = 2.5; x.strokeStyle = COL_AL[a.nivel] || '#4cb4ff'; x.stroke(); })));
+  // límites
+  camino(PROV.features); x.lineWidth = 1.2; x.strokeStyle = 'rgba(255,255,255,.28)'; x.stroke();
+  if (S.sel.tipo !== 'pais') { camino(fs); x.lineWidth = 3.5; x.strokeStyle = '#4cb4ff'; x.stroke(); }
+  if (S.yo && S.sel.yo) { const [a2, b2] = P(S.yo.lng, S.yo.lat); x.beginPath(); x.arc(a2, b2, 11, 0, 7); x.fillStyle = '#4cb4ff'; x.fill(); x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); }
+  // marca de agua sobre el mapa
+  x.globalAlpha = .1; logo(x, box.x + box.w - 300, box.y + box.h - 300, 280, '#ffffff'); x.globalAlpha = 1;
+  x.restore();
+  // textos
+  const p = puntoRef(), top = als.slice().sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0))[0];
+  logo(x, 60, 58, 64, '#4cb4ff');
+  x.fillStyle = '#eef2f6'; x.font = '600 40px Outfit, sans-serif'; x.textBaseline = 'middle'; x.fillText('Pluvia', 140, 92);
+  const ahora = new Date(); x.textAlign = 'right'; x.fillStyle = '#94a0ad'; x.font = '400 26px Outfit, sans-serif';
+  x.fillText(`${ahora.getDate()} ${MES[ahora.getMonth()]} ${ahora.getFullYear()} · ${String(ahora.getHours()).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`, W - 60, 92);
+  x.textAlign = 'left';
+  const titulo = top ? `Alerta ${top.nivel} por ${String(top.evento || 'clima').toLowerCase()}` : `${cp.nom} · ${nombreSel()}`;
+  x.fillStyle = top ? (COL_AL[top.nivel] || '#eef2f6') : '#eef2f6'; x.font = '500 50px Outfit, sans-serif'; x.fillText(titulo.slice(0, 40), 60, 172);
+  x.fillStyle = '#94a0ad'; x.font = '400 28px Outfit, sans-serif'; x.fillText(`${nombreSel()}${S.sel.yo && S.yoProv ? ' · ' + provPor(S.yoProv).properties.nombre : ''} · ${cp.tit}`, 60, 218);
+  if (p) {
+    const dat = [[`${n0(p.t)}°`, wx(p.wc)[0]], [`${n1(p.d[0]?.[1])} mm`, 'lluvia hoy'], [`${n0(p.d[0]?.[5] || p.r)} km/h`, 'ráfagas'], [`${n0(p.h)}%`, 'humedad']];
+    dat.forEach(([v, e], i) => { const xx = 60 + i * 245; x.fillStyle = '#eef2f6'; x.font = '300 58px Outfit, sans-serif'; x.fillText(v, xx, 1052); x.fillStyle = '#94a0ad'; x.font = '400 24px Outfit, sans-serif'; x.fillText(e, xx, 1100); });
+  }
+  x.fillStyle = 'rgba(255,255,255,.1)'; x.fillRect(60, 1170, W - 120, 1.5);
+  logo(x, 60, 1208, 46, '#4cb4ff');
+  x.fillStyle = '#eef2f6'; x.font = '500 30px Outfit, sans-serif'; x.fillText('pluvia.acopia.app', 122, 1233);
+  x.fillStyle = '#66717e'; x.font = '400 22px Outfit, sans-serif'; x.textAlign = 'right'; x.fillText('Alertas: SMN · Pronóstico: Open-Meteo', W - 60, 1233); x.textAlign = 'left';
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  const nom = `pluvia-${(S.sel.tipo === 'prov' ? S.sel.id : S.sel.id || 'argentina')}-${ahora.toISOString().slice(0, 10)}.png`;
+  const file = new File([blob], nom, { type: 'image/png' });
+  const url = `https://pluvia.acopia.app/${location.search}`;
+  window.__ultimaImagen = { w: W, h: H, tam: blob.size, titulo };
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: titulo, text: `${titulo} · ${nombreSel()} · Mirá el mapa en vivo: ${url}` }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nom; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Imagen descargada: compartila donde quieras');
+}
+
+/* ---------- avisos breves ---------- */
+let tToast;
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(tToast); tToast = setTimeout(() => { el.hidden = true; }, 3800); }
+
+/* ---------- datos ---------- */
+async function cargarClima() {
+  try { const r = await fetch('api.php?accion=climaPais', { cache: 'no-store' }); const j = await r.json(); if (j.puntos && j.puntos.length) CLIMA = j; } catch (e) { /* se reintenta */ }
+}
+async function cargarAlertas() {
+  try { const r = await fetch('api.php?accion=alertasPublicas', { cache: 'no-store' }); const j = await r.json(); ALERTAS = (j.alertas || []).filter(a => a.areas && a.areas.length); provinciasDeAlertas(); } catch (e) { ALERTAS = []; }
+}
+async function refrescar() {
+  await Promise.all([cargarClima(), cargarAlertas()]);
+  dibujarAlertas(); aplicarCapa(); pintarAhora(); pintarAlertas();
+}
+
+/* la app instalada abre el panel; con sesión iniciada, los botones llevan al panel */
+if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) { location.replace('/dashboard'); return; }
+async function sesionAbierta() {
+  try {
+    const r = await fetch('api.php?accion=sesion', { cache: 'no-store', credentials: 'same-origin' }); const j = await r.json();
+    if (j && j.logueado) $('.i-acc').innerHTML = `<a class="i-btn-p" href="/dashboard"><svg><use href="#i-user"/></svg>Mi panel</a>`;
+  } catch (e) { /* sin servidor */ }
+}
+
+async function iniciar() {
+  sesionAbierta();
+  iniciarMapa(); iniciarFiltros(); pintarCapas(); pintarLeyenda();
+  try { PROV = await (await fetch('geo/provincias.geojson')).json(); } catch (e) { toast('No se pudo cargar el mapa de provincias'); return; }
+  leerUrl();
+  dibujarProvincias();
+  capaCalor = new CapaCalor(); capaCalor.addTo(map);
+  elegir(S.sel, S.sel.tipo !== 'pais');
+  await refrescar();
+  ubicar(false);
+  setInterval(refrescar, 15 * 60e3);
+  window.__inicio = { S, elegir, compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
+}
+iniciar();
+})();

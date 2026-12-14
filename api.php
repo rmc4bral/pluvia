@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.46 · rodma.dev
+ * Pluvia v1.47 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -164,98 +164,6 @@ if ($accion === 'inicial' && $metodo === 'POST') {
     salir(200, ['ok' => true, 'usuario' => $u, 'rol' => 'admin', 'recordar' => !empty($j['recordar'])]);
 }
 
-/* ---------- desde acá, todo exige sesión ---------- */
-$usuario = usuario_actual();
-if ($usuario === null) salir(401, ['error' => 'sesion']);
-
-if ($accion === 'salir' && $metodo === 'POST') { cerrar_sesion(); salir(200, ['ok' => true]); }
-
-if ($accion === 'cambiarClave' && $metodo === 'POST') {
-    $espera = bloqueado();
-    if ($espera) salir(429, ['error' => 'bloqueado', 'espera' => $espera]);
-    $j = cuerpo();
-    $lista = usuarios();
-    foreach ($lista as $i => $x) {
-        if ($x['u'] !== $usuario) continue;
-        if (!password_verify((string)($j['actual'] ?? ''), $x['h'])) { usleep(600000); fallo(); salir(401, ['error' => 'La contraseña actual no es correcta']); }
-        $n = (string)($j['nueva'] ?? '');
-        if (mb_strlen($n) < 8 || mb_strlen($n) > 128) salir(400, ['error' => 'La contraseña nueva debe tener al menos 8 caracteres']);
-        $lista[$i]['h'] = hash_clave($n); $lista[$i]['cambio'] = date('c');
-        guardar_json(USUARIOS, ['usuarios' => $lista]);
-        exito();
-        session_regenerate_id(true);
-        salir(200, ['ok' => true]);
-    }
-    salir(404, ['error' => 'Usuario inexistente']);
-}
-
-/* ---------- perfil propio: nombre, apellido, email, teléfono y usuario ---------- */
-function datos_perfil(array $x): array {
-    return ['usuario' => $x['u'], 'rol' => $x['rol'] ?? 'operario', 'nombre' => $x['nombre'] ?? '', 'apellido' => $x['apellido'] ?? '',
-        'email' => $x['email'] ?? '', 'telefono' => $x['telefono'] ?? '', 'creado' => $x['creado'] ?? null];
-}
-if ($accion === 'perfil' && $metodo === 'GET') {
-    foreach (usuarios() as $x) if ($x['u'] === $usuario) salir(200, datos_perfil($x));
-    salir(404, ['error' => 'Usuario inexistente']);
-}
-if ($accion === 'guardarPerfil' && $metodo === 'POST') {
-    $j = cuerpo();
-    $txt = fn($k, $max) => trim(preg_replace('/[\x00-\x1F\x7F<>]/u', '', mb_substr((string)($j[$k] ?? ''), 0, $max)));
-    $nombre = $txt('nombre', 60); $apellido = $txt('apellido', 60); $email = $txt('email', 120); $tel = $txt('telefono', 30);
-    $nuevo = strtolower(trim((string)($j['usuario'] ?? $usuario)));
-    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) salir(400, ['error' => 'El email no es válido', 'campo' => 'email']);
-    if ($tel !== '' && !preg_match('/^\+?[0-9 ()\-]{6,25}$/', $tel)) salir(400, ['error' => 'El teléfono solo puede tener números, espacios, guiones y +', 'campo' => 'telefono']);
-    if (!nombre_ok($nuevo)) salir(400, ['error' => 'El usuario debe tener de 3 a 32 letras minúsculas, números, puntos o guiones', 'campo' => 'usuario']);
-    $lista = usuarios();
-    $i = null;
-    foreach ($lista as $k => $x) { if ($x['u'] === $usuario) $i = $k; elseif ($x['u'] === $nuevo) salir(409, ['error' => 'Ese usuario ya existe', 'campo' => 'usuario']); }
-    if ($i === null) salir(404, ['error' => 'Usuario inexistente']);
-    if ($nuevo !== $usuario) {
-        $espera = bloqueado();
-        if ($espera) salir(429, ['error' => 'bloqueado', 'espera' => $espera]);
-        if (!password_verify((string)($j['clave'] ?? ''), $lista[$i]['h'])) { usleep(600000); fallo(); salir(401, ['error' => 'Para cambiar el usuario, escribí tu contraseña actual', 'campo' => 'actual']); }
-        exito();
-    }
-    $lista[$i] = array_merge($lista[$i], ['u' => $nuevo, 'nombre' => $nombre, 'apellido' => $apellido, 'email' => $email, 'telefono' => $tel, 'editado' => date('c')]);
-    guardar_json(USUARIOS, ['usuarios' => $lista]);
-    if ($nuevo !== $usuario) {
-        $_SESSION['usuario'] = $nuevo; session_regenerate_id(true); $usuario = $nuevo;
-        if (!empty($_SESSION['recordar'])) setcookie(session_name(), session_id(), ['expires' => time() + RECORDAR, 'path' => '/', 'secure' => https(), 'httponly' => true, 'samesite' => 'Strict']);
-    }
-    salir(200, ['ok' => true] + datos_perfil($lista[$i]));
-}
-
-/* ---------- administración de usuarios (solo administradores) ---------- */
-if (in_array($accion, ['usuarios', 'crearUsuario', 'borrarUsuario'], true)) {
-    if (rol_de($usuario) !== 'admin') salir(403, ['error' => 'Solo un administrador puede gestionar usuarios']);
-    $lista = usuarios();
-    if ($accion === 'usuarios' && $metodo === 'GET') {
-        salir(200, ['usuarios' => array_map(fn($x) => ['usuario' => $x['u'], 'rol' => $x['rol'] ?? 'operario', 'creado' => $x['creado'] ?? null, 'nombre' => trim(($x['nombre'] ?? '') . ' ' . ($x['apellido'] ?? ''))], $lista)]);
-    }
-    if ($accion === 'crearUsuario' && $metodo === 'POST') {
-        $j = cuerpo();
-        $u = strtolower(trim((string)($j['usuario'] ?? '')));
-        $c = (string)($j['clave'] ?? '');
-        $r = ($j['rol'] ?? '') === 'admin' ? 'admin' : 'operario';
-        if (!nombre_ok($u)) salir(400, ['error' => 'El usuario debe tener de 3 a 32 letras minúsculas, números, puntos o guiones']);
-        foreach ($lista as $x) if ($x['u'] === $u) salir(409, ['error' => 'Ese usuario ya existe']);
-        if (mb_strlen($c) < 8 || mb_strlen($c) > 128) salir(400, ['error' => 'La contraseña debe tener al menos 8 caracteres']);
-        if (count($lista) >= 50) salir(400, ['error' => 'Se alcanzó el máximo de usuarios']);
-        $lista[] = ['u' => $u, 'h' => hash_clave($c), 'rol' => $r, 'creado' => date('c'), 'por' => $usuario];
-        guardar_json(USUARIOS, ['usuarios' => $lista]);
-        salir(200, ['ok' => true]);
-    }
-    if ($accion === 'borrarUsuario' && $metodo === 'POST') {
-        $u = strtolower(trim((string)(cuerpo()['usuario'] ?? '')));
-        if ($u === $usuario) salir(400, ['error' => 'No podés borrar tu propio usuario']);
-        $nueva = array_values(array_filter($lista, fn($x) => $x['u'] !== $u));
-        if (count($nueva) === count($lista)) salir(404, ['error' => 'Usuario inexistente']);
-        guardar_json(USUARIOS, ['usuarios' => $nueva]);
-        salir(200, ['ok' => true]);
-    }
-    salir(400, ['error' => 'Acción no válida']);
-}
-
 /* ---------- alertas oficiales del SMN (feed CAP 1.2, licencia CC BY 4.0) ---------- */
 const SMN_FEEDS = ['https://ssl.smn.gob.ar/CAP/AR.php', 'https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml'];
 const CAP_NS = 'urn:oasis:names:tc:emergency:cap:1.2';
@@ -374,6 +282,166 @@ function alertas_smn(): array {
     $ahora = time();
     $todas = array_values(array_filter($todas, fn($a) => !$a['hasta'] || strtotime($a['hasta']) === false || strtotime($a['hasta']) > $ahora));
     return [$todas, $ok];
+}
+
+/* ---------- datos públicos para la página de inicio (sin sesión, con caché compartida) ---------- */
+const PUB_DIR = CARPETA . '/publico';
+function cache_pub(string $nombre, int $seg, callable $gen): array {
+    if (!is_dir(PUB_DIR)) @mkdir(PUB_DIR, 0750, true);
+    $f = PUB_DIR . '/' . $nombre . '.json';
+    if (file_exists($f) && filemtime($f) > time() - $seg) { $j = json_decode((string)file_get_contents($f), true); if (is_array($j)) return $j; }
+    $fp = fopen($f . '.lock', 'c'); if ($fp) flock($fp, LOCK_EX);
+    clearstatcache(true, $f);
+    if (file_exists($f) && filemtime($f) > time() - $seg) { $j = json_decode((string)file_get_contents($f), true); if ($fp) { flock($fp, LOCK_UN); fclose($fp); } if (is_array($j)) return $j; }
+    $j = $gen();
+    if ($j !== null) file_put_contents($f, json_encode($j, JSON_UNESCAPED_UNICODE), LOCK_EX);
+    elseif (file_exists($f)) $j = json_decode((string)file_get_contents($f), true);
+    if ($fp) { flock($fp, LOCK_UN); fclose($fp); }
+    return is_array($j) ? $j : [];
+}
+function publico_salir(array $d, int $max): void {
+    header('Cache-Control: public, max-age=' . $max);
+    salir(200, $d);
+}
+/* polígono simplificado: como mucho 60 vértices, para el mapa */
+function poli_corto(array $p): array {
+    $n = count($p); if ($n <= 60) return $p;
+    $paso = $n / 60; $o = [];
+    for ($i = 0; $i < 60; $i++) $o[] = $p[(int)floor($i * $paso)];
+    $o[] = $p[0]; return $o;
+}
+if ($accion === 'alertasPublicas' && $metodo === 'GET') {
+    $d = cache_pub('alertas', 600, function () {
+        [$todas, $ok] = alertas_smn();
+        if (!$ok && !$todas) return null;
+        return ['hora' => date('c'), 'alertas' => array_map(function ($a) {
+            $a['areas'] = array_map(fn($ar) => ['desc' => $ar['desc'], 'polis' => array_map('poli_corto', $ar['polis'])], $a['areas']);
+            unset($a['fuente']); return $a;
+        }, $todas)];
+    });
+    publico_salir($d + ['alertas' => []], 300);
+}
+function url_meteo(): string { return getenv('PLUVIA_OPENMETEO') ?: 'https://api.open-meteo.com/v1/forecast'; }
+if ($accion === 'climaPais' && $metodo === 'GET') {
+    $d = cache_pub('clima-pais', 1800, function () {
+        $pts = json_decode((string)@file_get_contents(__DIR__ . '/geo/puntos.json'), true);
+        if (!is_array($pts) || !$pts) return null;
+        $q = http_build_query([
+            'latitude' => implode(',', array_map(fn($p) => $p['lat'], $pts)),
+            'longitude' => implode(',', array_map(fn($p) => $p['lng'], $pts)),
+            'current' => 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cape,is_day',
+            'daily' => 'weather_code,precipitation_sum,precipitation_probability_max,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max',
+            'forecast_days' => 3, 'timezone' => 'America/Argentina/Buenos_Aires', 'wind_speed_unit' => 'kmh',
+        ]);
+        $t = traer(url_meteo() . '?' . $q, 4000000);
+        $j = $t ? json_decode($t, true) : null;
+        if (!is_array($j)) return null;
+        if (isset($j['latitude'])) $j = [$j];
+        $out = [];
+        foreach ($pts as $k => $p) {
+            $r = $j[$k] ?? null; if (!$r || !isset($r['current'])) continue;
+            $c = $r['current']; $dd = $r['daily'] ?? [];
+            $out[] = ['id' => $p['id'], 'lat' => $p['lat'], 'lng' => $p['lng'], 'prov' => $p['prov'], 'cap' => $p['cap'] ?? null,
+                't' => $c['temperature_2m'] ?? null, 'st' => $c['apparent_temperature'] ?? null, 'h' => $c['relative_humidity_2m'] ?? null, 'pp' => $c['precipitation'] ?? 0,
+                'wc' => $c['weather_code'] ?? 0, 'v' => $c['wind_speed_10m'] ?? 0, 'r' => $c['wind_gusts_10m'] ?? 0, 'dir' => $c['wind_direction_10m'] ?? 0,
+                'cape' => $c['cape'] ?? 0, 'dia' => $c['is_day'] ?? 1,
+                'd' => array_map(null, $dd['weather_code'] ?? [], $dd['precipitation_sum'] ?? [], $dd['precipitation_probability_max'] ?? [], $dd['temperature_2m_max'] ?? [], $dd['temperature_2m_min'] ?? [], $dd['wind_gusts_10m_max'] ?? [])];
+        }
+        return $out ? ['hora' => date('c'), 'puntos' => $out] : null;
+    });
+    publico_salir($d + ['puntos' => []], 900);
+}
+
+/* ---------- desde acá, todo exige sesión ---------- */
+$usuario = usuario_actual();
+if ($usuario === null) salir(401, ['error' => 'sesion']);
+
+if ($accion === 'salir' && $metodo === 'POST') { cerrar_sesion(); salir(200, ['ok' => true]); }
+
+if ($accion === 'cambiarClave' && $metodo === 'POST') {
+    $espera = bloqueado();
+    if ($espera) salir(429, ['error' => 'bloqueado', 'espera' => $espera]);
+    $j = cuerpo();
+    $lista = usuarios();
+    foreach ($lista as $i => $x) {
+        if ($x['u'] !== $usuario) continue;
+        if (!password_verify((string)($j['actual'] ?? ''), $x['h'])) { usleep(600000); fallo(); salir(401, ['error' => 'La contraseña actual no es correcta']); }
+        $n = (string)($j['nueva'] ?? '');
+        if (mb_strlen($n) < 8 || mb_strlen($n) > 128) salir(400, ['error' => 'La contraseña nueva debe tener al menos 8 caracteres']);
+        $lista[$i]['h'] = hash_clave($n); $lista[$i]['cambio'] = date('c');
+        guardar_json(USUARIOS, ['usuarios' => $lista]);
+        exito();
+        session_regenerate_id(true);
+        salir(200, ['ok' => true]);
+    }
+    salir(404, ['error' => 'Usuario inexistente']);
+}
+
+/* ---------- perfil propio: nombre, apellido, email, teléfono y usuario ---------- */
+function datos_perfil(array $x): array {
+    return ['usuario' => $x['u'], 'rol' => $x['rol'] ?? 'operario', 'nombre' => $x['nombre'] ?? '', 'apellido' => $x['apellido'] ?? '',
+        'email' => $x['email'] ?? '', 'telefono' => $x['telefono'] ?? '', 'creado' => $x['creado'] ?? null];
+}
+if ($accion === 'perfil' && $metodo === 'GET') {
+    foreach (usuarios() as $x) if ($x['u'] === $usuario) salir(200, datos_perfil($x));
+    salir(404, ['error' => 'Usuario inexistente']);
+}
+if ($accion === 'guardarPerfil' && $metodo === 'POST') {
+    $j = cuerpo();
+    $txt = fn($k, $max) => trim(preg_replace('/[\x00-\x1F\x7F<>]/u', '', mb_substr((string)($j[$k] ?? ''), 0, $max)));
+    $nombre = $txt('nombre', 60); $apellido = $txt('apellido', 60); $email = $txt('email', 120); $tel = $txt('telefono', 30);
+    $nuevo = strtolower(trim((string)($j['usuario'] ?? $usuario)));
+    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) salir(400, ['error' => 'El email no es válido', 'campo' => 'email']);
+    if ($tel !== '' && !preg_match('/^\+?[0-9 ()\-]{6,25}$/', $tel)) salir(400, ['error' => 'El teléfono solo puede tener números, espacios, guiones y +', 'campo' => 'telefono']);
+    if (!nombre_ok($nuevo)) salir(400, ['error' => 'El usuario debe tener de 3 a 32 letras minúsculas, números, puntos o guiones', 'campo' => 'usuario']);
+    $lista = usuarios();
+    $i = null;
+    foreach ($lista as $k => $x) { if ($x['u'] === $usuario) $i = $k; elseif ($x['u'] === $nuevo) salir(409, ['error' => 'Ese usuario ya existe', 'campo' => 'usuario']); }
+    if ($i === null) salir(404, ['error' => 'Usuario inexistente']);
+    if ($nuevo !== $usuario) {
+        $espera = bloqueado();
+        if ($espera) salir(429, ['error' => 'bloqueado', 'espera' => $espera]);
+        if (!password_verify((string)($j['clave'] ?? ''), $lista[$i]['h'])) { usleep(600000); fallo(); salir(401, ['error' => 'Para cambiar el usuario, escribí tu contraseña actual', 'campo' => 'actual']); }
+        exito();
+    }
+    $lista[$i] = array_merge($lista[$i], ['u' => $nuevo, 'nombre' => $nombre, 'apellido' => $apellido, 'email' => $email, 'telefono' => $tel, 'editado' => date('c')]);
+    guardar_json(USUARIOS, ['usuarios' => $lista]);
+    if ($nuevo !== $usuario) {
+        $_SESSION['usuario'] = $nuevo; session_regenerate_id(true); $usuario = $nuevo;
+        if (!empty($_SESSION['recordar'])) setcookie(session_name(), session_id(), ['expires' => time() + RECORDAR, 'path' => '/', 'secure' => https(), 'httponly' => true, 'samesite' => 'Strict']);
+    }
+    salir(200, ['ok' => true] + datos_perfil($lista[$i]));
+}
+
+/* ---------- administración de usuarios (solo administradores) ---------- */
+if (in_array($accion, ['usuarios', 'crearUsuario', 'borrarUsuario'], true)) {
+    if (rol_de($usuario) !== 'admin') salir(403, ['error' => 'Solo un administrador puede gestionar usuarios']);
+    $lista = usuarios();
+    if ($accion === 'usuarios' && $metodo === 'GET') {
+        salir(200, ['usuarios' => array_map(fn($x) => ['usuario' => $x['u'], 'rol' => $x['rol'] ?? 'operario', 'creado' => $x['creado'] ?? null, 'nombre' => trim(($x['nombre'] ?? '') . ' ' . ($x['apellido'] ?? ''))], $lista)]);
+    }
+    if ($accion === 'crearUsuario' && $metodo === 'POST') {
+        $j = cuerpo();
+        $u = strtolower(trim((string)($j['usuario'] ?? '')));
+        $c = (string)($j['clave'] ?? '');
+        $r = ($j['rol'] ?? '') === 'admin' ? 'admin' : 'operario';
+        if (!nombre_ok($u)) salir(400, ['error' => 'El usuario debe tener de 3 a 32 letras minúsculas, números, puntos o guiones']);
+        foreach ($lista as $x) if ($x['u'] === $u) salir(409, ['error' => 'Ese usuario ya existe']);
+        if (mb_strlen($c) < 8 || mb_strlen($c) > 128) salir(400, ['error' => 'La contraseña debe tener al menos 8 caracteres']);
+        if (count($lista) >= 50) salir(400, ['error' => 'Se alcanzó el máximo de usuarios']);
+        $lista[] = ['u' => $u, 'h' => hash_clave($c), 'rol' => $r, 'creado' => date('c'), 'por' => $usuario];
+        guardar_json(USUARIOS, ['usuarios' => $lista]);
+        salir(200, ['ok' => true]);
+    }
+    if ($accion === 'borrarUsuario' && $metodo === 'POST') {
+        $u = strtolower(trim((string)(cuerpo()['usuario'] ?? '')));
+        if ($u === $usuario) salir(400, ['error' => 'No podés borrar tu propio usuario']);
+        $nueva = array_values(array_filter($lista, fn($x) => $x['u'] !== $u));
+        if (count($nueva) === count($lista)) salir(404, ['error' => 'Usuario inexistente']);
+        guardar_json(USUARIOS, ['usuarios' => $nueva]);
+        salir(200, ['ok' => true]);
+    }
+    salir(400, ['error' => 'Acción no válida']);
 }
 
 if ($accion === 'alertas' && $metodo === 'POST') {

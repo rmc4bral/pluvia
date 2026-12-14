@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.52 · rodma.dev
+ * Pluvia v1.53 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.52 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.53 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -303,15 +303,26 @@ function publico_salir(array $d, int $max): void {
     header('Cache-Control: public, max-age=' . $max);
     salir(200, $d);
 }
-/* polígono simplificado: como mucho 60 vértices, para el mapa */
+/* polígono simplificado sin deformarlo (Douglas-Peucker, tolerancia ~300 m): los bordes coinciden con los del mapa */
+function dp(array $p, float $tol): array {
+    $n = count($p); if ($n < 3) return $p;
+    $a = $p[0]; $b = $p[$n - 1]; $dmax = 0; $k = 0;
+    $dx = $b[1] - $a[1]; $dy = $b[0] - $a[0]; $l = hypot($dx, $dy);
+    for ($i = 1; $i < $n - 1; $i++) {
+        $d = $l > 0 ? abs($dy * $p[$i][1] - $dx * $p[$i][0] + $b[1] * $a[0] - $b[0] * $a[1]) / $l : hypot($p[$i][1] - $a[1], $p[$i][0] - $a[0]);
+        if ($d > $dmax) { $dmax = $d; $k = $i; }
+    }
+    if ($dmax <= $tol) return [$a, $b];
+    $iz = dp(array_slice($p, 0, $k + 1), $tol); $de = dp(array_slice($p, $k), $tol);
+    return array_merge(array_slice($iz, 0, -1), $de);
+}
 function poli_corto(array $p): array {
-    $n = count($p); if ($n <= 60) return $p;
-    $paso = $n / 60; $o = [];
-    for ($i = 0; $i < 60; $i++) $o[] = $p[(int)floor($i * $paso)];
-    $o[] = $p[0]; return $o;
+    if (count($p) <= 40) return $p;
+    $o = dp($p, 0.003);
+    return count($o) >= 4 ? $o : $p;
 }
 if ($accion === 'alertasPublicas' && $metodo === 'GET') {
-    $d = cache_pub('alertas', 600, function () {
+    $d = cache_pub('alertas2', 600, function () {
         [$todas, $ok] = alertas_smn();
         if (!$ok && !$todas) return null;
         return ['hora' => date('c'), 'alertas' => array_map(function ($a) {
@@ -364,9 +375,9 @@ if ($accion === 'observaciones' && $metodo === 'GET') publico_salir(observacione
    el navegador la pide al mismo sitio, así no depende de permisos de otros dominios.
    Fuente 1: NOAA NESDIS (servicio de imágenes de las últimas 24 h). Fuente 2: NASA GIBS (WMS). */
 const SAT_DIR = CARPETA . '/publico/sat';
-const SAT_LNG = [-80, -44];
-const SAT_LAT = [-58, -15];
-const SAT_ANCHO = 900;
+const SAT_LNG = [-82, -30];
+const SAT_LAT = [-60, -10];
+const SAT_ANCHO = 1100;
 function merc_x(float $lng): float { return $lng * 20037508.34 / 180; }
 function merc_y(float $lat): float { return log(tan((90 + $lat) * M_PI / 360)) * 20037508.34 / M_PI; }
 function sat_bbox(): array { return [merc_x(SAT_LNG[0]), merc_y(SAT_LAT[0]), merc_x(SAT_LNG[1]), merc_y(SAT_LAT[1])]; }
@@ -375,7 +386,7 @@ function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satel
 function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
 /* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
 function pedir(string $url, int $espera = 20): array {
-    $ua = 'Pluvia/1.52 (clima; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.53 (clima; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
@@ -388,27 +399,27 @@ function pedir(string $url, int $espera = 20): array {
     foreach ($http_response_header ?? [] as $h) { if (preg_match('#^HTTP/\S+\s(\d{3})#', $h, $m)) $cod = (int)$m[1]; if (stripos($h, 'content-type:') === 0) $tipo = trim(substr($h, 13)); }
     return ['cod' => $cod, 'tipo' => $tipo, 'cuerpo' => $b === false ? '' : $b, 'error' => $b === false ? 'sin respuesta' : ''];
 }
-function es_imagen(array $r): bool { return $r['cod'] === 200 && stripos($r['tipo'], 'image/') === 0 && strlen($r['cuerpo']) > 15000; }
-function noaa_img(int $ms): string {
-    $b = sat_bbox();
+function es_imagen(array $r, int $min = 15000): bool { return $r['cod'] === 200 && stripos($r['tipo'], 'image/') === 0 && strlen($r['cuerpo']) > $min; }
+function noaa_img(int $ms, ?array $b = null, int $w = 0, int $h = 0): string {
+    $b = $b ?? sat_bbox(); $w = $w ?: SAT_ANCHO; $h = $h ?: sat_alto();
     return url_noaa() . '/exportImage?' . http_build_query(['bbox' => implode(',', array_map(fn($v) => round($v), $b)), 'bboxSR' => 102100, 'imageSR' => 102100,
-        'size' => SAT_ANCHO . ',' . sat_alto(), 'time' => $ms, 'format' => 'png', 'interpolation' => 'RSP_BilinearInterpolation', 'f' => 'image']);
+        'size' => $w . ',' . $h, 'time' => $ms, 'format' => 'png', 'interpolation' => 'RSP_BilinearInterpolation', 'f' => 'image']);
 }
-function gibs_img(int $ms): string {
-    $b = sat_bbox();
+function gibs_img(int $ms, ?array $b = null, int $w = 0, int $h = 0): string {
+    $b = $b ?? sat_bbox(); $w = $w ?: SAT_ANCHO; $h = $h ?: sat_alto();
     return url_gibs_wms() . '?' . http_build_query(['SERVICE' => 'WMS', 'REQUEST' => 'GetMap', 'VERSION' => '1.3.0', 'LAYERS' => 'GOES-East_ABI_Band13_Clean_Infrared', 'STYLES' => '',
-        'CRS' => 'EPSG:3857', 'BBOX' => implode(',', array_map(fn($v) => round($v), $b)), 'WIDTH' => SAT_ANCHO, 'HEIGHT' => sat_alto(), 'FORMAT' => 'image/png', 'TRANSPARENT' => 'TRUE',
+        'CRS' => 'EPSG:3857', 'BBOX' => implode(',', array_map(fn($v) => round($v), $b)), 'WIDTH' => $w, 'HEIGHT' => $h, 'FORMAT' => 'image/png', 'TRANSPARENT' => 'TRUE',
         'TIME' => gmdate('Y-m-d\TH:i:s\Z', intdiv($ms, 1000))]);
 }
 /* guarda una imagen en la carpeta del satélite y borra las de más de 6 horas */
 function sat_guardar(string $f, string $img): void {
     if (!is_dir(SAT_DIR)) @mkdir(SAT_DIR, 0750, true);
     file_put_contents($f, $img, LOCK_EX);
-    foreach (glob(SAT_DIR . '/*.png') ?: [] as $x) if (filemtime($x) < time() - 6 * 3600) @unlink($x);
+    if (mt_rand(1, 40) === 1) foreach (glob(SAT_DIR . '/*.png') ?: [] as $x) if (filemtime($x) < time() - 6 * 3600) @unlink($x);
 }
 /* lista de imágenes disponibles: la última y una cada 20 min hacia atrás, 2 horas */
 function sat_lista(): array {
-    return cache_pub('sat-lista', 300, function () {
+    return cache_pub('sat-lista2', 300, function () {
         $diez = 600000; $diag = []; $t0 = microtime(true); @set_time_limit(60);
         $resta = fn() => (int)max(3, 40 - (microtime(true) - $t0));
         // NOAA: la última hora publicada sale de la información del servicio
@@ -421,7 +432,7 @@ function sat_lista(): array {
             $img = pedir(noaa_img($fin), min(15, $resta()));
             $diag[] = 'noaa imagen: ' . $img['cod'] . ' ' . $img['tipo'] . ' ' . strlen($img['cuerpo']);
             if (es_imagen($img)) {
-                sat_guardar(SAT_DIR . "/noaa-$fin.png", $img['cuerpo']);
+                sat_guardar(SAT_DIR . "/noaa-r2-$fin.png", $img['cuerpo']);
                 return ['fuente' => 'noaa', 'cuadros' => array_map(fn($k) => $fin - $k * 2 * $diez, range(6, 0)), 'diag' => $diag];
             }
         }
@@ -432,7 +443,7 @@ function sat_lista(): array {
             $img = pedir(gibs_img($t), min(8, $resta()));
             if ($k < 3 || es_imagen($img)) $diag[] = 'gibs ' . gmdate('H:i', intdiv($t, 1000)) . ': ' . $img['cod'] . ' ' . $img['tipo'] . ' ' . strlen($img['cuerpo']);
             if (es_imagen($img)) {
-                sat_guardar(SAT_DIR . "/gibs-$t.png", $img['cuerpo']);
+                sat_guardar(SAT_DIR . "/gibs-r2-$t.png", $img['cuerpo']);
                 return ['fuente' => 'gibs', 'cuadros' => array_map(fn($k) => $t - $k * 2 * $diez, range(6, 0)), 'diag' => $diag];
             }
         }
@@ -443,10 +454,28 @@ if ($accion === 'satLista' && $metodo === 'GET') {
     $l = sat_lista(); $b = sat_bbox();
     publico_salir(['fuente' => $l['fuente'] ?? null, 'cuadros' => $l['cuadros'] ?? [], 'lng' => SAT_LNG, 'lat' => SAT_LAT, 'diag' => $l['diag'] ?? []], 240);
 }
+/* teselas de detalle (zoom 6 y 7, la resolución real del canal 13 es de 2 km) para ver una provincia con nitidez */
+if ($accion === 'satTesela' && $metodo === 'GET') {
+    $l = sat_lista(); $t = (int)($_GET['t'] ?? 0); $z = (int)($_GET['z'] ?? 0); $x = (int)($_GET['x'] ?? -1); $y = (int)($_GET['y'] ?? -1);
+    if (!in_array($t, $l['cuadros'] ?? [], true) || empty($l['fuente']) || $z < 6 || $z > 7) salir(404, ['error' => 'Tesela no disponible']);
+    $m = 20037508.34; $lado = 2 * $m / (1 << $z);
+    $b = [-$m + $x * $lado, $m - ($y + 1) * $lado, -$m + ($x + 1) * $lado, $m - $y * $lado]; $r = sat_bbox();
+    if ($b[2] <= $r[0] || $b[0] >= $r[2] || $b[3] <= $r[1] || $b[1] >= $r[3]) salir(404, ['error' => 'Fuera de la región']);
+    $f = SAT_DIR . '/' . $l['fuente'] . "-$t-$z-$x-$y.png";
+    if (!file_exists($f)) {
+        $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t, $b, 256, 256) : gibs_img($t, $b, 256, 256), 15);
+        if (!es_imagen($img, 300)) salir(502, ['error' => 'La fuente no entregó la tesela']);
+        sat_guardar($f, $img['cuerpo']);
+    }
+    header('Content-Type: image/png');
+    header('Cache-Control: public, max-age=86400, immutable');
+    header('Content-Length: ' . filesize($f));
+    readfile($f); exit;
+}
 if ($accion === 'satImagen' && $metodo === 'GET') {
     $l = sat_lista(); $t = (int)($_GET['t'] ?? 0);
     if (!in_array($t, $l['cuadros'] ?? [], true) || empty($l['fuente'])) salir(404, ['error' => 'Imagen no disponible']);
-    $f = SAT_DIR . '/' . $l['fuente'] . "-$t.png";
+    $f = SAT_DIR . '/' . $l['fuente'] . "-r2-$t.png";
     if (!file_exists($f)) {
         $fp = fopen($f . '.lock', 'c'); if ($fp) flock($fp, LOCK_EX);
         clearstatcache(true, $f);

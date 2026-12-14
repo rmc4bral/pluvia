@@ -62,6 +62,17 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .i-ico.vivo svg{color:var(--acc)}
 .i-ico[data-tip]:hover::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);padding:6px 10px;border-radius:var(--r);background:var(--glass-f);font-size:var(--f1);white-space:nowrap;pointer-events:none}
 .i-ctl .i-ico[data-tip]:hover::after{top:50%;left:calc(100% + 8px);transform:translateY(-50%)}
+.i-busca{display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;width:230px}
+.i-busca svg{color:var(--mut);width:16px;height:16px}
+.i-busca input{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;color:var(--ink);font:inherit;font-size:var(--f2)}
+.i-busca input::placeholder{color:var(--mut)}
+.i-busca:focus-within{border-color:rgba(76,180,255,.5)}
+.i-pop-busca{width:300px}
+.i-pop-busca button{flex-direction:column;align-items:flex-start;gap:1px}
+.i-pop-busca .vacio{margin:8px 10px;color:var(--mut);font-size:var(--f1)}
+.v-lug{width:0!important;height:0!important}
+.v-lug i{position:absolute;left:-14px;top:-30px;width:28px;height:30px;color:var(--acc);filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
+.v-lug svg{width:28px;height:28px}
 .i-pop{position:absolute;z-index:1100;top:118px;left:20px;width:290px;max-height:min(62vh,520px);overflow:auto;overscroll-behavior:contain;padding:6px 4px 6px 6px;background:var(--glass-f)}
 .i-pop .grp{display:block;padding:10px 10px 4px;color:var(--dim);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
 .i-pop button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;padding:8px 10px;border-radius:4px;text-align:left;font-size:var(--f2)}
@@ -130,12 +141,15 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .i-datos small{color:rgba(238,242,246,.66);font-size:11px}
 
 .i-prox{flex:none;padding:14px}
-.i-prox .cab{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.i-prox .cab{display:flex;align-items:baseline;gap:8px}
+.i-prox .cab small{color:var(--mut);font-size:var(--f1)}
+.i-prox .cifras{display:flex;gap:22px;margin-top:8px;color:var(--mut);font-size:var(--f1)}
+.i-prox .cifras b{color:var(--ink);font-size:22px;font-weight:400;margin-right:3px}
 .i-prox .cab b{font-size:var(--f2);font-weight:500}
 .conf{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--mut)}
 .conf i{width:7px;height:7px;border-radius:50%;background:var(--dim)}
 .conf.c-alta i{background:var(--ok)}.conf.c-media i{background:var(--am)}.conf.c-baja i{background:var(--na)}
-.i-prox .res{margin:6px 0 10px;font-size:var(--f2);color:var(--mut)}
+.i-prox .res{margin:6px 0 8px;font-size:var(--f2);color:var(--mut)}
 .i-prox .res.si{color:var(--ink)}
 .i-prox .res b{color:var(--acc);font-weight:600}
 .barras{display:flex;align-items:flex-end;gap:2px;height:44px;border-bottom:1px solid var(--line)}
@@ -233,6 +247,7 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
   .i-filtros::-webkit-scrollbar{display:none}
   .i-seg button{padding:0 10px}
   .i-pop{top:112px;left:10px;right:10px;width:auto}
+  .i-busca{width:170px;flex:none}
   .i-capas{top:112px;left:10px;right:10px;flex-direction:row;overflow-x:auto;scrollbar-width:none}
   .i-capas .sep{flex:none;width:1px;height:auto;margin:6px 3px}
   .i-capas button{flex:none}

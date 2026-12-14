@@ -676,3 +676,11 @@ button.lg-it:hover,.lg-it.on{color:var(--ink)}
 .pf-pie{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding-top:12px;border-top:1px solid var(--line)}
 .pf-pie .lg-err{flex:1;margin:0;min-height:0}
 @media (max-width:760px){.pf-grid,.pf-grid.tres{grid-template-columns:1fr}}
+
+/* barras de desplazamiento propias: finas, del color de la interfaz, sin flechas */
+*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background-color:rgba(76,180,255,.55)}
+::-webkit-scrollbar-button,::-webkit-scrollbar-corner{display:none;background:transparent}

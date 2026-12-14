@@ -226,8 +226,10 @@ function iniciarMapa() {
   map.on('zoomend', () => pintarEtiquetas());
 }
 function encuadrar(b) {
-  const ancho = innerWidth > 900;
-  map.fitBounds(b, { paddingTopLeft: [ancho ? 30 : 10, ancho ? 120 : 110], paddingBottomRight: [ancho ? 400 : 10, ancho ? 120 : 60], animate: !!map._loaded });
+  // el mapa se centra en el espacio libre entre las capas (izquierda) y el panel (derecha)
+  const ancho = innerWidth > 900, izq = ancho ? ($('#capas').getBoundingClientRect().right || 220) + 24 : 10;
+  const der = ancho ? innerWidth - ($('#panel').getBoundingClientRect().left || innerWidth - 370) + 24 : 10;
+  map.fitBounds(b, { paddingTopLeft: [izq, ancho ? 130 : 160], paddingBottomRight: [der, ancho ? 130 : 70], maxZoom: 9, animate: !!map._loaded });
 }
 function dibujarProvincias() {
   const todos = PROV.features.flatMap(anillos).map(r => r.map(q => [q[1], q[0]]));
@@ -343,7 +345,7 @@ function pintarAhora() {
   const ps = S.sel.tipo === 'prov' || punto() ? [p] : puntosSel();
   const max = f => Math.max(...ps.map(f)), prom = f => ps.reduce((s, x) => s + (f(x) || 0), 0) / ps.length;
   const k = wx(p.wc)[1], dia = !!p.dia, foto = (!dia && FOTO[k + '-noche']) || FOTO[k] || FOTO.nube;
-  const lluviaHoy = max(x => x.d[0]?.[1] || 0), probHoy = max(x => x.d[0]?.[2] || 0), viento = prom(x => x.v), hum = prom(x => x.h);
+  const viento = prom(x => x.v), raf = prom(x => x.r), hum = prom(x => x.h), unoP = ps.length === 1;
   const sub = S.sel.yo ? (S.yoProv ? provPor(S.yoProv)?.properties.nombre : '') : S.sel.lugar && S.lugar ? S.lugar.sub : S.sel.tipo === 'prov' ? (p.cap || '') : REG_DESC[S.sel.id] || 'todo el país';
   let fx = `<div class="foto" style="background-image:url('https://images.unsplash.com/photo-${foto}?auto=format&fit=crop&w=760&h=520&q=62')"></div>`;
   if (['lluvia', 'llovizna', 'tormenta'].includes(k)) { const n = k === 'llovizna' ? 18 : 34; for (let i = 0; i < n; i++) fx += `<i class="gota" style="--x:${(Math.random() * 110 - 5).toFixed(1)}%;--l:${(10 + Math.random() * 14).toFixed(0)}px;--t:${(.6 + Math.random() * .6).toFixed(2)}s;--r:-${(Math.random() * 2).toFixed(2)}s;--o:${(.3 + Math.random() * .5).toFixed(2)};--dx:-${(p.v / 3).toFixed(0)}px"></i>`; }
@@ -353,9 +355,8 @@ function pintarAhora() {
     <div class="i-lugar"><svg><use href="#${S.sel.yo ? 'i-loc' : 'i-pin'}"/></svg>${esc(nombreSel())}${sub ? ' · ' + esc(sub) : ''}</div>
     <div class="i-temp"><b class="num">${n0(p.t)}°</b><span><strong>${esc(wx(p.wc)[0])}</strong><small>Sensación ${n0(p.st)}° · Máx ${n0(p.d[0]?.[3])}° Mín ${n0(p.d[0]?.[4])}°</small></span></div>
     <div class="i-datos">
-      <div><svg><use href="#i-drop"/></svg><b class="num">${n1(lluviaHoy)}</b><small>mm hoy</small></div>
-      <div><svg><use href="#i-drop"/></svg><b class="num">${n0(probHoy)}%</b><small>prob. lluvia</small></div>
-      <div><svg><use href="#i-wind"/></svg><b class="num">${n0(viento)}</b><small>km/h viento</small></div>
+      <div><svg><use href="#i-wind"/></svg><b class="num">${n0(viento)}</b><small>km/h viento${unoP ? '' : ' prom.'}</small></div>
+      <div><svg><use href="#i-wind"/></svg><b class="num">${n0(raf)}</b><small>km/h ráfagas${unoP ? '' : ' prom.'}</small></div>
       <div><svg><use href="#i-hum"/></svg><b class="num">${n0(hum)}%</b><small>humedad</small></div>
     </div>
 `;
@@ -388,19 +389,32 @@ function prox24(p) {
   return { r, tot, ini: llu[0], fin: llu[llu.length - 1], pico, tmax: r.reduce((a, x) => x.t > a.t ? x : a, r[0]), torm: r.find(x => x.wc >= 95) };
 }
 const hh = h => `${String(h).padStart(2, '0')} h`;
+/* horas del pronóstico de un día: 0 hoy (desde ahora hasta las 24) o 1 el día siguiente completo */
+function horasDia(p, d) {
+  const hs = CLIMA.horas || [], f0 = (hs[H0] || '').slice(0, 10);
+  const fecha = d === 0 ? f0 : (() => { const t = new Date(f0 + 'T12:00:00'); t.setDate(t.getDate() + 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; })();
+  const r = [];
+  for (let i = H0; i < hs.length; i++) if (hs[i].slice(0, 10) === fecha) r.push({ h: HORA(i), mm: p.hs[1][i] || 0, pr: p.hs[2][i] || 0, wc: p.hs[3][i] || 0 });
+  return { r, fecha };
+}
 function pintarProx(p) {
   const el = $('#prox'); if (!el) return;
-  const x = prox24(p);
-  if (!x) { el.innerHTML = ''; return; }
-  const prob = Math.max(0, ...x.r.map(y => y.pr));
-  const max = Math.max(2, ...x.r.map(y => y.mm));
-  const barras = x.r.map(y => `<i style="--a:${Math.max(y.mm >= 0.1 ? 8 : 0, y.mm / max * 100).toFixed(0)}%;--o:${(0.35 + y.pr / 160).toFixed(2)}" class="${y.wc >= 95 ? 'ts' : ''}" title="${hh(y.h)} · ${n1(y.mm)} mm · ${y.pr}%"></i>`).join('');
-  const marcas = x.r.map((y, k) => k % 6 === 0 ? `<span style="left:${(k / x.r.length * 100).toFixed(1)}%">${k ? hh(y.h) : 'Ahora'}</span>` : '').join('');
-  const cuando = x.ini ? `${x.torm ? 'Tormenta' : 'Lluvia'} ${x.ini === x.r[0] ? 'ahora' : 'desde las ' + hh(x.ini.h)}${x.fin !== x.ini ? ' hasta las ' + hh(x.fin.h) : ''}` : 'Sin lluvia prevista';
-  el.innerHTML = `<div class="cab"><b>Mañana</b><small>próximas 24 h</small></div>
-    <div class="cifras"><span><b class="num">${n1(x.tot)}</b> mm</span><span><b class="num">${prob}%</b> prob. de lluvia</span></div>
-    <p class="res${x.ini ? ' si' : ''}">${cuando}</p>
-    ${x.ini ? `<div class="barras">${barras}</div><div class="marcas">${marcas}</div>` : ''}`;
+  if (!p || !p.hs) { el.innerHTML = ''; return; }
+  const d = S.dia || 0, { r, fecha } = horasDia(p, d), dd = p.d && p.d[d];
+  const manNom = cap(DIAS[new Date(horasDia(p, 1).fecha + 'T12:00:00').getDay()]);
+  // milímetros y probabilidad del día (pronóstico diario); en hoy, lo que falta del día
+  const mm = d ? (dd ? dd[1] : r.reduce((s, y) => s + y.mm, 0)) : Math.max(r.reduce((s, y) => s + y.mm, 0), 0);
+  const prob = dd ? dd[2] : Math.max(0, ...r.map(y => y.pr));
+  const llu = r.filter(y => y.mm >= 0.1), ini = llu[0], fin = llu[llu.length - 1], torm = r.some(y => y.wc >= 95);
+  const cuando = ini ? `${torm ? 'Tormenta' : 'Lluvia'} ${!d && ini === r[0] ? 'ahora' : 'desde las ' + hh(ini.h)}${fin !== ini ? ' hasta las ' + hh(fin.h) : ''}` : 'Sin lluvia prevista';
+  const max = Math.max(2, ...r.map(y => y.mm));
+  const barras = r.map(y => `<i style="--a:${Math.max(y.mm >= 0.1 ? 8 : 0, y.mm / max * 100).toFixed(0)}%;--o:${(0.35 + y.pr / 160).toFixed(2)}" class="${y.wc >= 95 ? 'ts' : ''}" title="${hh(y.h)} · ${n1(y.mm)} mm · ${y.pr}%"></i>`).join('');
+  const marcas = r.map((y, k) => k % 6 === 0 ? `<span style="left:${(k / r.length * 100).toFixed(1)}%">${!d && !k ? 'Ahora' : hh(y.h)}</span>` : '').join('');
+  el.innerHTML = `<div class="dias-sel" role="tablist"><button role="tab" data-d="0" class="${d ? '' : 'on'}" aria-selected="${!d}">Hoy</button><button role="tab" data-d="1" class="${d ? 'on' : ''}" aria-selected="${!!d}">${esc(manNom)}</button></div>
+    <div class="cifras"><span><b class="num">${n1(mm)}</b> mm</span><span><b class="num">${n0(prob)}%</b> prob. de lluvia</span></div>
+    <p class="res${ini ? ' si' : ''}">${cuando}</p>
+    ${ini ? `<div class="barras">${barras}</div><div class="marcas">${marcas}</div>` : ''}`;
+  el.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { S.dia = +b.dataset.d; pintarProx(puntoRef()); });
 }
 
 /* ---------- panel: alertas de la selección ---------- */
@@ -724,17 +738,24 @@ function elegirLugar(l) {
 }
 function pintarBusca() {
   const el = $('#buscaLista');
-  if (!BUS.length) { el.innerHTML = `<p class="vacio">Sin resultados en Argentina</p>`; el.hidden = false; return; }
+  if (!BUS.length) { el.innerHTML = `<p class="vacio">Sin resultados en Argentina</p>`; el.style.left = innerWidth > 900 ? $('#busca').getBoundingClientRect().left + 'px' : ''; el.hidden = false; return; }
   el.innerHTML = BUS.map((r, i) => `<button role="option" data-i="${i}" class="${i === busI ? 'on' : ''}" aria-selected="${i === busI}"><span>${esc(r.nombre)}</span><small>${esc(r.sub)}</small></button>`).join('');
   el.querySelectorAll('[data-i]').forEach(b => b.onclick = () => elegirLugar(BUS[+b.dataset.i]));
-  el.hidden = false; $('#busca').setAttribute('aria-expanded', 'true');
+  el.style.left = innerWidth > 900 ? $('#busca').getBoundingClientRect().left + 'px' : ''; el.hidden = false; $('#busca').setAttribute('aria-expanded', 'true');
 }
 async function buscar(t) {
   try {
     const q = new URLSearchParams({ name: t, count: 8, language: 'es', format: 'json', countryCode: 'AR' });
     const j = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?' + q)).json();
     if ($('#buscaIn').value.trim() !== t) return;
-    BUS = (j.results || []).map(r => ({ lat: r.latitude, lng: r.longitude, nombre: r.name, sub: [r.admin2, r.admin1].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ') }));
+    // primero ciudades y pueblos (por población), después el resto; nombres y zonas en forma corta
+    const corto = t => String(t || '').replace(/^(Departamento|Partido|Municipio) (de|del) /i, '').replace(/^Provincia (de|del) /i, '');
+    const titulo = t => t === t.toUpperCase() ? t.toLowerCase().replace(/(^|[\s/(-])\p{L}/gu, m => m.toUpperCase()) : t;
+    const peso = r => (/^PPL/.test(r.feature_code || '') ? 0 : /^AIR/.test(r.feature_code || '') || /aero/i.test(r.name) ? 2 : 1);
+    const vistos = new Set();
+    BUS = (j.results || []).slice().sort((a, b) => peso(a) - peso(b) || (b.population || 0) - (a.population || 0))
+      .map(r => ({ lat: r.latitude, lng: r.longitude, nombre: titulo(r.name), sub: [corto(r.admin2), corto(r.admin1)].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ') }))
+      .filter(r => { const k = r.nombre + '|' + r.sub; if (vistos.has(k)) return false; vistos.add(k); return true; }).slice(0, 6);
     busI = BUS.length ? 0 : -1; pintarBusca();
   } catch (e) { BUS = []; pintarBusca(); }
 }
@@ -776,16 +797,15 @@ function datosImagen() {
   const xs = ps.map(prox24).filter(Boolean), max = (a, d = 0) => a.length ? Math.max(...a) : d, prom = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0;
   const tot = max(xs.map(x => x.tot)), prob = max(xs.flatMap(x => x.r.map(y => y.pr))), raf = max(xs.map(x => x.pico.raf));
   const ini = r => xs.map(x => x.r.find(r)).filter(Boolean).sort((a, b) => a.h - b.h)[0];
-  const torm = xs.map(x => x.torm).filter(Boolean)[0], gran = ini(y => y.wc === 96 || y.wc === 99);
-  const cuando = y => y ? (y === xs[0]?.r[0] ? 'Ahora' : `${hh(y.h)}`) : 'No';
   const p = puntoRef() || {};
+  const uno = ps.length === 1, pr = uno ? '' : ' prom.';
   const D = {
-    lluvia: ['Lluvia 24 h', n1(tot), 'mm'], prob: ['Prob. de lluvia', n0(prob), '%'], torm: ['Tormentas', torm ? cuando(torm) : 'No', ''],
-    raf: ['Ráfagas máx.', n0(raf), 'km/h'], vel: ['Viento prom.', n0(prom(ps.map(q => q.v))), 'km/h'], dir: ['Dirección', rumbo(p.dir), ''],
+    lluvia: ['Lluvia 24 h', n1(tot), 'mm'], prob: ['Prob. de lluvia', n0(prob), '%'],
+    vel: ['Viento' + pr, n0(prom(ps.map(q => q.v))), 'km/h'], rafp: ['Ráfagas' + pr, n0(prom(ps.map(q => q.r))), 'km/h'], dir: ['Dirección', rumbo(p.dir), ''],
     tmax: ['Máxima', n0(max(xs.map(x => x.tmax.t), p.t)), '°'], tmin: ['Mínima', n0(Math.min(...xs.flatMap(x => x.r.map(y => y.t)), p.t ?? 99)), '°'],
-    st: ['Sensación', n0(p.st), '°'], hum: ['Humedad', n0(prom(ps.map(q => q.h))), '%'], temp: ['Temperatura', n0(p.t), '°'], gran: ['Granizo', gran ? cuando(gran) : 'No', '']
+    hum: ['Humedad', n0(prom(ps.map(q => q.h))), '%'], temp: ['Temperatura', n0(p.t), '°']
   };
-  const orden = { viento: ['vel', 'dir', 'prob'], temp: ['tmax', 'tmin', 'prob'], hum: ['hum', 'temp', 'prob'] }[S.capa] || ['lluvia', 'prob', 'vel'];
+  const orden = { viento: ['vel', 'rafp', 'dir', 'hum'], temp: ['tmax', 'tmin', 'prob', 'hum'], hum: ['hum', 'temp', 'prob', 'lluvia'] }[S.capa] || ['lluvia', 'prob', 'vel', 'hum'];
   return orden.map(k => D[k]);
 }
 async function compartir() {

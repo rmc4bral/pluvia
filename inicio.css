@@ -67,8 +67,10 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .i-busca input{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;color:var(--ink);font:inherit;font-size:var(--f2)}
 .i-busca input::placeholder{color:var(--mut)}
 .i-busca:focus-within{border-color:rgba(76,180,255,.5)}
-.i-pop-busca{width:300px}
-.i-pop-busca button{flex-direction:column;align-items:flex-start;gap:1px}
+.i-pop-busca{width:320px}
+.i-pop-busca button{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;text-align:left;padding:8px 10px}
+.i-pop-busca button span{font-weight:500}
+.i-pop-busca button small{line-height:1.3}
 .i-pop-busca .vacio{margin:8px 10px;color:var(--mut);font-size:var(--f1)}
 .v-lug{width:0!important;height:0!important}
 .v-lug i{position:absolute;left:-14px;top:-30px;width:28px;height:30px;color:var(--acc);filter:drop-shadow(0 2px 3px rgba(0,0,0,.6))}
@@ -134,7 +136,7 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .i-temp b{font-size:64px;font-weight:200;letter-spacing:-.04em;line-height:.95}
 .i-temp span{display:flex;flex-direction:column;padding-bottom:6px;font-size:var(--f2)}
 .i-temp small{color:rgba(238,242,246,.72);font-size:var(--f1)}
-.i-datos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.12)}
+.i-datos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.12)}
 .i-datos div{display:flex;flex-direction:column;gap:1px}
 .i-datos svg{width:14px;height:14px;color:rgba(238,242,246,.7)}
 .i-datos b{font-size:15px;font-weight:500}
@@ -143,6 +145,11 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .i-prox{flex:none;padding:14px}
 .i-prox .cab{display:flex;align-items:baseline;gap:8px}
 .i-prox .cab small{color:var(--mut);font-size:var(--f1)}
+.dias-sel{display:flex;gap:18px}
+.dias-sel button{position:relative;padding:2px 0 6px;color:var(--mut);font-size:var(--f2);font-weight:500}
+.dias-sel button.on{color:var(--ink)}
+.dias-sel button.on::after{content:'';position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:2px;background:var(--acc)}
+.dias-sel button:hover{color:var(--ink)}
 .i-prox .cifras{display:flex;gap:22px;margin-top:8px;color:var(--mut);font-size:var(--f1)}
 .i-prox .cifras b{color:var(--ink);font-size:22px;font-weight:400;margin-right:3px}
 .i-prox .cab b{font-size:var(--f2);font-weight:500}

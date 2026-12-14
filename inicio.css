@@ -194,7 +194,9 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .v-pt span b{display:inline-flex;align-items:center;gap:3px;font-weight:600}
 .v-pt .fl{display:inline-block;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-bottom:9px solid #fff;filter:drop-shadow(0 1px 1px rgba(0,0,0,.8))}
 .v-pt svg.ic{width:20px;height:20px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.8))}
-.v-pt svg.ic.ra{color:#ffd54a}.v-pt svg.ic.gr{color:#dff1ff}
+.v-pt svg.ic.ra{color:#ffd54a;animation:titila 2.6s ease-in-out infinite}
+@keyframes titila{0%,82%,100%{opacity:1}86%{opacity:.35}90%{opacity:1}93%{opacity:.5}}
+.i-ley svg.rayo{width:13px;height:13px;color:#ffd54a}.v-pt svg.ic.gr{color:#dff1ff}
 .v-est{width:0!important;height:0!important}
 .v-est span{position:absolute;transform:translate(-50%,-50%);padding:2px 6px;border-radius:9px;background:#2b3846;border:1.5px solid rgba(255,255,255,.75);color:#fff;font-size:11px;font-weight:600;white-space:nowrap;line-height:1.3;cursor:default;font-variant-numeric:tabular-nums}
 .v-est span.ra{background:#1b6fc2}.v-est span.ts{background:#b0306a}

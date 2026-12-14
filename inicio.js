@@ -23,26 +23,31 @@ const SEV = c => c >= 95 ? 6 : c >= 80 ? 4 : c >= 71 ? 4 : c >= 61 ? 3 : c >= 51
 const icoWx = (c, dia = 1) => { let k = wx(c)[1]; if (!dia) { if (k === 'sol') k = 'luna'; if (k === 'nub-sol') k = 'nub-luna'; } return `<svg class="wx" aria-hidden="true"><use href="#w-${k}"/></svg>`; };
 const FOTO = { sol: '1754764979352-ed7ce14dc545', 'nub-sol': '1751398695966-6d04816633b6', nube: '1560928863-e140ee0fc733', llovizna: '1560928863-e140ee0fc733', lluvia: '1754215624552-41ff8ad1819b', tormenta: '1516490981167-dc990a242afe', niebla: '1649530750638-c99f6a623bd5', nieve: '1768215241564-cee8a532c772', 'sol-noche': '1768467040818-3594e3f7ef4f', 'nub-sol-noche': '1572183038168-fd699d68dbc4' };
 
-/* ---------- capas del mapa con escalas de color meteorológicas ---------- */
+/* ---------- capas del mapa con escalas de color meteorológicas ----------
+   Cada capa toma el valor de la hora elegida en la línea de tiempo (S.t horas desde ahora). */
+// por hora: 0 temperatura, 1 lluvia mm, 2 probabilidad %, 3 código, 4 ráfagas km/h, 5 dirección
+const hv = (p, k, t = S.t) => { const a = p.hs && p.hs[k]; if (!a) return null; const v = a[H0 + t]; return v == null ? null : v; };
+const ahora = () => S.t === 0;
 const CAPAS = [
-  { k: 'lluvia', nom: 'Lluvia', ico: 'i-drop', col: '#4cb4ff', tit: 'Lluvia prevista hoy', u: 'mm', val: p => p.d[0] ? p.d[0][1] : 0,
-    esc: [[0, 'rgba(198,224,246,0)'], [0.5, 'rgba(198,224,246,.55)'], [2, '#9fcbef'], [5, '#4a96d9'], [10, '#2b79c6'], [20, '#11478d'], [40, '#6a3fa0'], [70, '#c2185b']], marcas: [0, 5, 10, 20, 40, 70] },
-  { k: 'temp', nom: 'Temperatura', ico: 'i-temp', col: '#f39c3d', tit: 'Temperatura actual', u: '°', val: p => p.t,
-    esc: [[-10, '#7b4fa8'], [0, '#3d6fd1'], [8, '#3aa6d6'], [14, '#43c29a'], [20, '#a8d34c'], [25, '#f4d03f'], [30, '#f39c3d'], [35, '#e8554e'], [40, '#a3123a']], marcas: [-10, 0, 10, 20, 30, 40] },
-  { k: 'viento', nom: 'Viento', ico: 'i-wind', col: '#43c29a', tit: 'Ráfagas máximas hoy', u: 'km/h', val: p => p.d[0] ? p.d[0][5] : p.r,
+  { k: 'lluvia', nom: 'Lluvia', ico: 'i-drop', col: '#4cb4ff', tit: 'Lluvia por hora', u: 'mm/h', val: p => hv(p, 1) ?? (ahora() ? p.pp : 0),
+    esc: [[0, 'rgba(160,205,240,0)'], [0.1, 'rgba(160,205,240,.5)'], [0.5, '#7fb8e8'], [1, '#3f8fd6'], [2, '#2468b8'], [5, '#43c29a'], [10, '#f4d03f'], [20, '#e8554e'], [40, '#b03a8f']], marcas: [0.1, 1, 2, 5, 10, 20, 40] },
+  { k: 'torm', nom: 'Tormentas', ico: 'i-bolt', col: '#f4b23f', tit: 'Tormentas', u: '', val: p => { const c = hv(p, 3) ?? p.wc; return c >= 96 ? 3 : c >= 95 ? 2 : c >= 80 ? 1 : 0; },
+    esc: [[0, 'rgba(244,226,122,0)'], [0.5, 'rgba(244,226,122,0)'], [1, 'rgba(127,184,232,.75)'], [2, '#f4b23f'], [3, '#e8554e']], marcas: ['', 'Chaparrón', 'Tormenta', 'Granizo'], cat: 1 },
+  { k: 'viento', nom: 'Viento', ico: 'i-wind', col: '#43c29a', tit: 'Ráfagas', u: 'km/h', val: p => ahora() ? p.r : hv(p, 4),
     esc: [[0, '#24507d'], [20, '#2f7fb0'], [40, '#43c29a'], [60, '#f4d03f'], [80, '#f39c3d'], [100, '#e8554e'], [130, '#a3123a']], marcas: [0, 20, 40, 60, 80, 100, 130] },
-  { k: 'hum', nom: 'Humedad', ico: 'i-hum', col: '#4a96d9', tit: 'Humedad relativa', u: '%', val: p => p.h,
+  { k: 'temp', nom: 'Temperatura', ico: 'i-temp', col: '#f39c3d', tit: 'Temperatura', u: '°C', val: p => ahora() ? p.t : hv(p, 0),
+    esc: [[-10, '#7b4fa8'], [0, '#3d6fd1'], [8, '#3aa6d6'], [14, '#43c29a'], [20, '#a8d34c'], [25, '#f4d03f'], [30, '#f39c3d'], [35, '#e8554e'], [40, '#a3123a']], marcas: [-10, 0, 10, 20, 30, 40] },
+  { k: 'hum', nom: 'Humedad', ico: 'i-hum', col: '#4a96d9', tit: 'Humedad · ahora', u: '%', val: p => p.h, fija: 1,
     esc: [[10, '#c79a5b'], [30, '#d8c27a'], [50, '#8fc4a8'], [70, '#4a96d9'], [90, '#1b5eab'], [100, '#11478d']], marcas: [10, 30, 50, 70, 90, 100] },
-  { k: 'torm', nom: 'Tormentas', ico: 'i-bolt', col: '#f4b23f', tit: 'Energía para tormentas (CAPE)', u: 'J/kg', val: p => Math.max(p.cape || 0, [95, 96, 99].includes(p.wc) ? 1500 : 0),
-    esc: [[0, 'rgba(244,226,122,0)'], [250, 'rgba(244,226,122,.45)'], [1000, '#f4b23f'], [2000, '#e8554e'], [3000, '#b03a8f'], [4500, '#6a2fa0']], marcas: [0, 1000, 2000, 3000, 4500] },
-  { k: 'granizo', nom: 'Granizo', ico: 'i-hail', col: '#cfe8ff', tit: 'Granizo pronosticado', u: '', val: p => granizo(p) },
-  { k: 'sat', nom: 'Satélite', ico: 'i-sat', col: '#cfd8e3', tit: 'Satélite GOES-East · infrarrojo', u: '' }
+  { k: 'granizo', nom: 'Granizo', ico: 'i-hail', col: '#cfe8ff', tit: 'Granizo · próximas 48 h', u: '', val: p => granizo(p), fija: 1 },
+  { k: 'sat', nom: 'Satélite', ico: 'i-sat', col: '#cfd8e3', tit: 'Satélite GOES-East · infrarrojo', u: '', fija: 1 }
 ];
-const granizo = p => (p.d[0] && [96, 99].includes(p.d[0][0])) ? 2 : (p.d[1] && [96, 99].includes(p.d[1][0])) ? 1 : 0;
+const granizo = p => { const c = p.hs && p.hs[3]; if (c) { const i = c.findIndex((x, k) => k >= H0 && (x === 96 || x === 99)); return i < 0 ? 0 : i - H0 < 24 ? 2 : 1; } return (p.d[0] && [96, 99].includes(p.d[0][0])) ? 2 : (p.d[1] && [96, 99].includes(p.d[1][0])) ? 1 : 0; };
 
 /* ---------- estado ---------- */
-const S = { capa: 'lluvia', sel: { tipo: 'pais', id: 'pais' }, yo: null, yoProv: null };
-let PROV = null, CLIMA = { puntos: [] }, ALERTAS = [], map, capaCalor, gProv, gAl, gEtq, gYo, capaSat, mascara;
+const S = { capa: 'lluvia', sel: { tipo: 'pais', id: 'pais' }, yo: null, yoProv: null, t: 0, est: true };
+let H0 = 0, OBS = [], gEst, CONF = {};
+let PROV = null,  CLIMA = { puntos: [], horas: [] }, ALERTAS = [], map, capaCalor, gProv, gAl, gEtq, gYo, capaSat, mascara;
 
 /* ---------- utilidades de color ---------- */
 function hexRgba(c) {
@@ -126,7 +131,7 @@ function dibujarProvincias() {
       l.bindTooltip(esc(f.properties.nombre), { sticky: true, className: 'i-tt', direction: 'top', opacity: 1 });
     }
   }).addTo(map);
-  gAl = L.layerGroup().addTo(map); gEtq = L.layerGroup().addTo(map); gYo = L.layerGroup().addTo(map);
+  gAl = L.layerGroup().addTo(map); gEtq = L.layerGroup().addTo(map); gEst = L.layerGroup().addTo(map); gYo = L.layerGroup().addTo(map);
 }
 function resaltar() {
   const ids = provsSel();
@@ -146,17 +151,46 @@ function pintarEtiquetas() {
   const cp = capaDe(S.capa); if (!cp || !cp.val) return;
   const z = map.getZoom(), ids = provsSel();
   CLIMA.puntos.forEach(p => {
-    if (!p.cap && z < 6) return;
-    if (S.capa === 'granizo') {
-      const g = granizo(p); if (!g) return;
-      L.marker([p.lat, p.lng], { interactive: false, icon: L.divIcon({ className: 'v-pt', html: `<span style="color:#dff1ff"><svg style="width:20px;height:20px"><use href="#i-hail"/></svg><small>${g === 2 ? 'hoy' : 'mañana'}</small></span>`, iconSize: [0, 0] }) }).addTo(gEtq);
-      return;
-    }
-    const v = cp.val(p); if (v == null) return;
-    const txt = cp.k === 'temp' ? `${n0(v)}°` : cp.k === 'lluvia' ? (v >= .1 ? `${n1(v)}` : '') : cp.k === 'torm' ? (v >= 250 ? n0(v) : '') : n0(v);
-    if (!txt) return;
+    if (p.aero || (!p.cap && z < 6)) return;
     const dim = S.sel.tipo !== 'pais' && !ids.includes(p.prov) ? ' style="opacity:.45"' : '';
-    L.marker([p.lat, p.lng], { interactive: false, icon: L.divIcon({ className: 'v-pt', html: `<span${dim}>${txt}${p.cap && z >= 5 ? `<small>${esc(p.cap)}</small>` : ''}</span>`, iconSize: [0, 0] }) }).addTo(gEtq);
+    const nom = p.cap && z >= 5 ? `<small>${esc(p.cap)}</small>` : '';
+    let html = '';
+    if (S.capa === 'granizo') { const g = granizo(p); if (!g) return; html = `<svg class="ic"><use href="#i-hail"/></svg><small>${g === 2 ? 'próx. 24 h' : '24 a 48 h'}</small>`; }
+    else if (S.capa === 'torm') { const v = cp.val(p); if (v < 2) return; html = `<svg class="ic ${v === 3 ? 'gr' : 'ra'}"><use href="#${v === 3 ? 'i-hail' : 'i-bolt'}"/></svg>${nom}`; }
+    else {
+      const v = cp.val(p); if (v == null) return;
+      if (cp.k === 'lluvia' && v < 0.1) return;
+      const txt = cp.k === 'temp' ? `${n0(v)}°` : cp.k === 'lluvia' ? n1(v) : n0(v);
+      const fl = cp.k === 'viento' ? `<i class="fl" style="transform:rotate(${((ahora() ? p.dir : hv(p, 5)) || 0) + 180}deg)"></i>` : '';
+      html = `<b>${fl}${txt}</b>${nom}`;
+    }
+    L.marker([p.lat, p.lng], { interactive: false, icon: L.divIcon({ className: 'v-pt', html: `<span${dim}>${html}</span>`, iconSize: [0, 0] }) }).addTo(gEtq);
+  });
+}
+
+/* ---------- aeropuertos: lo que se observa ahora (METAR) ---------- */
+const WX_OBS = { TS: 'Tormenta', GR: 'Granizo', GS: 'Granizo chico', SN: 'Nieve', RA: 'Lluvia', DZ: 'Llovizna', SH: 'Chaparrón', FG: 'Niebla', BR: 'Neblina', HZ: 'Bruma', DU: 'Polvo', FU: 'Humo' };
+const fenom = w => { if (!w) return ''; const k = ['GR', 'TS', 'GS', 'SN', 'SH', 'RA', 'DZ', 'FG', 'BR', 'HZ', 'DU', 'FU'].find(c => w.includes(c)); let t = WX_OBS[k] || w; if (k === 'TS' && /RA/.test(w)) t = 'Tormenta con lluvia'; if (w.startsWith('+')) t += ' fuerte'; else if (w.startsWith('-')) t += ' débil'; return t; };
+const llueve = w => /RA|DZ|TS|SH|GR|GS|SN/.test(w || '');
+const hrel = ts => { if (!ts) return ''; const m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60)); return m < 60 ? `hace ${m} min` : `hace ${Math.floor(m / 60)} h ${m % 60} min`; };
+const humRel = (t, td) => t == null || td == null ? null : Math.round(100 * Math.exp(17.625 * td / (243.04 + td)) / Math.exp(17.625 * t / (243.04 + t)));
+const modeloDe = e => CLIMA.puntos.find(p => p.aero && p.id === e.id);
+function pintarEstaciones() {
+  if (!gEst) return;
+  gEst.clearLayers();
+  if (!S.est || !ahora() || S.capa === 'sat') return;
+  OBS.forEach(e => {
+    let txt = '', cl = '';
+    if (S.capa === 'temp' && e.t != null) txt = `${n0(e.t)}°`;
+    else if (S.capa === 'viento' && e.v != null) txt = n0(e.r || e.v);
+    else if (S.capa === 'hum') { const h = humRel(e.t, e.td); if (h != null) txt = `${h}%`; }
+    else if (['lluvia', 'torm', 'granizo'].includes(S.capa)) { if (!e.wx) return; txt = e.wx.replace(/^[+-]|VC/g, ''); cl = /TS|GR/.test(e.wx) ? 'ts' : llueve(e.wx) ? 'ra' : ''; }
+    if (!txt) return;
+    const m = modeloDe(e);
+    const dif = m && e.t != null && m.t != null ? `<br><span class="mut">Pronóstico ${n0(m.t)}° · ${m.t - e.t >= 0 ? '+' : ''}${n1(m.t - e.t)}°</span>` : '';
+    L.marker([e.lat, e.lng], { icon: L.divIcon({ className: 'v-est', html: `<span class="${cl}">${esc(txt)}</span>`, iconSize: [0, 0] }) })
+      .bindTooltip(`<b>${esc(e.nom)}</b> <span class="mut">${esc(e.id)} · ${esc(hrel(e.hora))}</span><br>${e.t != null ? n0(e.t) + '°' : ''}${e.v != null ? ` · viento ${n0(e.v)}${e.r ? ' ráf. ' + n0(e.r) : ''} km/h` : ''}${e.wx ? ' · ' + esc(fenom(e.wx)) : ''}${dif}`, { className: 'i-tt', direction: 'top', offset: [0, -10], opacity: 1 })
+      .addTo(gEst);
   });
 }
 
@@ -218,18 +252,91 @@ function pintarAhora() {
       <div><svg><use href="#i-bolt"/></svg><b class="num">${n0(max(x => x.cape || 0))}</b><small>J/kg CAPE</small></div>
     </div>
     <div class="i-dias">${dias}</div>`;
+  pintarProx(p);
+}
+
+/* ---------- próximas 24 h, confianza entre modelos y verificación con aeropuertos ---------- */
+const HORA = i => { const t = CLIMA.horas && CLIMA.horas[i]; return t ? +t.slice(11, 13) : null; };
+function prox24(p) {
+  if (!p || !p.hs) return null;
+  const n = Math.min(24, (p.hs[1] || []).length - H0); if (n < 1) return null;
+  const r = [...Array(n)].map((_, k) => ({ h: HORA(H0 + k), mm: p.hs[1][H0 + k] || 0, pr: p.hs[2][H0 + k] || 0, wc: p.hs[3][H0 + k] || 0, raf: p.hs[4][H0 + k] || 0, t: p.hs[0][H0 + k] }));
+  const llu = r.filter(x => x.mm >= 0.1), tot = r.reduce((s, x) => s + x.mm, 0);
+  const pico = r.reduce((a, x) => x.raf > a.raf ? x : a, r[0]);
+  return { r, tot, ini: llu[0], fin: llu[llu.length - 1], pico, tmax: r.reduce((a, x) => x.t > a.t ? x : a, r[0]), torm: r.find(x => x.wc >= 95) };
+}
+const hh = h => `${String(h).padStart(2, '0')} h`;
+function pintarProx(p) {
+  const el = $('#prox'); if (!el) return;
+  const x = prox24(p);
+  if (!x) { el.innerHTML = ''; return; }
+  const max = Math.max(2, ...x.r.map(y => y.mm));
+  const barras = x.r.map((y, k) => `<i style="--a:${Math.max(y.mm >= 0.1 ? 8 : 0, y.mm / max * 100).toFixed(0)}%;--o:${(0.35 + y.pr / 160).toFixed(2)}" class="${y.wc >= 95 ? 'ts' : ''}" title="${hh(y.h)} · ${n1(y.mm)} mm · ${y.pr}%"></i>`).join('');
+  const marcas = x.r.map((y, k) => k % 6 === 0 ? `<span style="left:${(k / x.r.length * 100).toFixed(1)}%">${k ? hh(y.h) : 'Ahora'}</span>` : '').join('');
+  const lluvia = x.ini ? `${x.torm ? 'Tormenta' : 'Lluvia'} ${x.ini === x.r[0] ? 'ahora' : 'desde las ' + hh(x.ini.h)}${x.fin !== x.ini ? ' hasta las ' + hh(x.fin.h) : ''} · <b class="num">${n1(x.tot)} mm</b>` : 'Sin lluvia en las próximas 24 h';
+  el.innerHTML = `<div class="cab"><b>Próximas 24 h</b><span id="conf" class="conf"></span></div>
+    <p class="res${x.ini ? ' si' : ''}">${lluvia}</p>
+    <div class="barras">${barras}</div><div class="marcas">${marcas}</div>
+    <div class="fila"><span><svg><use href="#i-wind"/></svg>Ráfagas <b class="num">${n0(x.pico.raf)} km/h</b> ${hh(x.pico.h)}</span><span><svg><use href="#i-temp"/></svg>Máx <b class="num">${n0(x.tmax.t)}°</b> ${hh(x.tmax.h)}</span></div>
+    <div id="verif" class="verif"></div>`;
+  pintarVerif(); confianza(p);
+}
+/* confianza: ECMWF, GFS, ICON y GEM sobre el mismo punto; cuantos más coinciden, más confiable */
+const MODELOS = ['ecmwf_ifs025', 'gfs_seamless', 'icon_seamless', 'gem_seamless'];
+async function confianza(p) {
+  const k = `${p.lat},${p.lng}`, el = () => $('#conf');
+  const pinta = c => { if (el() && c) { el().className = 'conf c-' + c.nivel; el().innerHTML = `<i></i>Confianza ${c.nivel} · ${c.txt}`; el().title = c.det; } };
+  if (CONF[k]) { pinta(CONF[k]); return; }
+  try {
+    const q = new URLSearchParams({ latitude: p.lat, longitude: p.lng, hourly: 'precipitation,wind_gusts_10m,temperature_2m', models: MODELOS.join(','), forecast_hours: 24, timezone: 'America/Argentina/Buenos_Aires', wind_speed_unit: 'kmh' });
+    const r = await fetch('https://api.open-meteo.com/v1/forecast?' + q); let j = await r.json(); if (Array.isArray(j)) j = j[0];
+    const h = j.hourly || {}, sum = a => (a || []).slice(0, 24).reduce((s, v) => s + (v || 0), 0), mx = a => Math.max(0, ...(a || []).slice(0, 24).map(v => v || 0));
+    const ms = MODELOS.filter(m => h['precipitation_' + m]).map(m => ({ mm: sum(h['precipitation_' + m]), raf: mx(h['wind_gusts_10m_' + m]), t: mx(h['temperature_2m_' + m]) }));
+    if (ms.length < 2) return;
+    const con = ms.filter(m => m.mm >= 1).length, sin = ms.length - con, acuerdo = Math.max(con, sin);
+    const rango = a => Math.max(...a) - Math.min(...a), dr = rango(ms.map(m => m.raf)), dt = rango(ms.map(m => m.t));
+    const nivel = acuerdo === ms.length && dr < 25 && dt < 4 ? 'alta' : acuerdo >= ms.length - 1 && dr < 40 ? 'media' : 'baja';
+    const txt = `${acuerdo} de ${ms.length} modelos ${con >= sin ? 'prevén lluvia' : 'sin lluvia'}`;
+    CONF[k] = { nivel, txt, det: `ECMWF, GFS, ICON y GEM · lluvia 24 h: ${ms.map(m => n1(m.mm)).join(' / ')} mm · ráfagas máx: ${ms.map(m => n0(m.raf)).join(' / ')} km/h` };
+    pinta(CONF[k]);
+  } catch (e) { /* sin datos de modelos: no se muestra */ }
+}
+/* verificación: el pronóstico de cada aeropuerto contra lo que se midió en la última hora */
+function verificacion() {
+  const ids = S.sel.tipo === 'pais' ? null : new Set(provsSel());
+  let lista = OBS.filter(e => e.hora && Date.now() / 1000 - e.hora < 5400 && modeloDe(e));
+  const enSel = ids ? lista.filter(e => ids.has(e.prov)) : lista;
+  if (enSel.length >= 3) lista = enSel;
+  if (lista.length < 3) return null;
+  const et = lista.filter(e => e.t != null).map(e => Math.abs(modeloDe(e).t - e.t));
+  const ev = lista.filter(e => e.v != null).map(e => Math.abs(modeloDe(e).v - e.v));
+  const ac = lista.filter(e => llueve(e.wx) === ((modeloDe(e).pp || 0) > 0 || modeloDe(e).wc >= 51)).length;
+  const prom = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+  return { n: lista.length, t: prom(et), v: prom(ev), ll: Math.round(ac / lista.length * 100), zona: lista === enSel && ids ? 'zona' : 'país' };
+}
+function pintarVerif() {
+  const el = $('#verif'); if (!el) return; const v = verificacion();
+  el.innerHTML = v ? `<svg><use href="#i-plane"/></svg><span>Comparado con <b>${v.n} aeropuertos</b> del ${v.zona}: ±${n1(v.t)}° · ±${n0(v.v)} km/h · lluvia ${v.ll}% de acierto</span>` : '';
 }
 
 /* ---------- panel: alertas de la selección ---------- */
 const PESO = { rojo: 3, naranja: 2, amarillo: 1, info: 0 };
 function avisosPronostico(ps) {
-  const out = [], tope = (f, us, nom, uni, k) => { const v = Math.max(0, ...ps.map(f)); const n = us.reduce((a, u, i) => v >= u ? i + 1 : a, 0); if (n) out.push({ evento: nom, nivel: ['', 'amarillo', 'naranja', 'rojo'][n], txt: `${k} ${n0(v)} ${uni}`, fuente: 'pronostico' }); };
-  tope(p => p.d[0]?.[5] || 0, [65, 90, 120], 'Ráfagas', 'km/h', 'hasta');
-  tope(p => p.d[0]?.[1] || 0, [30, 60, 100], 'Lluvias intensas', 'mm', 'hasta');
-  tope(p => p.d[0]?.[3] ?? -99, [38, 40, 42], 'Calor extremo', '°C', 'máxima de');
-  const hel = Math.min(99, ...ps.map(p => p.d[0]?.[4] ?? 99)); if (hel <= 0) out.push({ evento: 'Helada', nivel: hel <= -6 ? 'rojo' : hel <= -3 ? 'naranja' : 'amarillo', txt: `mínima de ${n0(hel)} °C`, fuente: 'pronostico' });
-  const gr = ps.filter(p => granizo(p)); if (gr.length) out.push({ evento: 'Granizo', nivel: gr.some(p => granizo(p) === 2) ? 'naranja' : 'amarillo', txt: gr.some(p => granizo(p) === 2) ? 'tormentas con granizo hoy' : 'tormentas con granizo mañana', fuente: 'pronostico' });
+  const out = [], xs = ps.map(prox24).filter(Boolean);
+  if (!xs.length) return out;
+  const tope = (v, us, nom, txt) => { const n = us.reduce((a, u, i) => v >= u ? i + 1 : a, 0); if (n) out.push({ evento: nom, nivel: ['', 'amarillo', 'naranja', 'rojo'][n], txt, fuente: 'pronostico' }); };
+  const raf = xs.reduce((a, x) => x.pico.raf > a.pico.raf ? x : a, xs[0]); tope(raf.pico.raf, [65, 90, 120], 'Ráfagas', `hasta ${n0(raf.pico.raf)} km/h a las ${hh(raf.pico.h)}`);
+  const ll = xs.reduce((a, x) => x.tot > a.tot ? x : a, xs[0]); tope(ll.tot, [30, 60, 100], 'Lluvias intensas', `hasta ${n0(ll.tot)} mm en 24 h`);
+  const tm = xs.reduce((a, x) => x.tmax.t > a.tmax.t ? x : a, xs[0]); tope(tm.tmax.t, [38, 40, 42], 'Calor extremo', `máxima de ${n0(tm.tmax.t)}°`);
+  const tmin = Math.min(...xs.flatMap(x => x.r.map(y => y.t))); if (tmin <= 0) out.push({ evento: 'Helada', nivel: tmin <= -6 ? 'rojo' : tmin <= -3 ? 'naranja' : 'amarillo', txt: `mínima de ${n0(tmin)}°`, fuente: 'pronostico' });
+  const ts = xs.filter(x => x.torm); if (ts.length) { const p0 = ts.reduce((a, x) => x.torm.h < a.torm.h ? x : a, ts[0]); const gr = xs.some(x => x.r.some(y => y.wc === 96 || y.wc === 99)); out.push({ evento: gr ? 'Granizo' : 'Tormentas', nivel: gr ? 'naranja' : 'amarillo', txt: `${gr ? 'tormentas con granizo' : 'tormentas'} desde las ${hh(p0.torm.h)}`, fuente: 'pronostico' }); }
   return out;
+}
+/* lo que ya se observa en los aeropuertos de la zona confirma o anticipa las alertas */
+function observadoSel() {
+  const ids = S.sel.tipo === 'pais' ? null : new Set(provsSel());
+  const cerca = e => S.sel.yo && S.yo ? Math.hypot(e.lat - S.yo.lat, (e.lng - S.yo.lng) * .82) < 1.2 : !ids || ids.has(e.prov);
+  return OBS.filter(e => e.hora && Date.now() / 1000 - e.hora < 5400 && cerca(e) && (/TS|GR|GS/.test(e.wx || '') || /^\+/.test(e.wx || '') || (e.r || 0) >= 65));
 }
 function alertasSel() {
   if (S.sel.yo && S.yo) return ALERTAS.filter(a => alertaEnPunto(a, S.yo.lat, S.yo.lng));
@@ -240,10 +347,11 @@ const fH = t => { const d = new Date(t); if (isNaN(d)) return ''; const h = new 
 function pintarAlertas() {
   const smn = alertasSel().sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0));
   const pron = avisosPronostico(S.sel.yo ? [puntoRef()].filter(Boolean) : puntosSel());
-  const it = a => a.fuente === 'pronostico'
-    ? `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(a.evento)} <em>${esc(a.nivel)}</em></b><small>Pronóstico · ${esc(a.txt)}</small></div></div>`
+  const obs = observadoSel().map(e => ({ fuente: 'obs', evento: fenom(e.wx) || 'Ráfagas fuertes', nivel: /TS|GR/.test(e.wx || '') || (e.r || 0) >= 90 ? 'naranja' : 'amarillo', txt: `${e.nom}${e.r ? ' · ráf. ' + n0(e.r) + ' km/h' : ''} · ${hrel(e.hora)}` }));
+  const it = a => a.fuente === 'pronostico' || a.fuente === 'obs'
+    ? `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(a.evento)} <em>${esc(a.nivel)}</em></b><small>${a.fuente === 'obs' ? 'Observado en aeropuerto' : 'Pronóstico'} · ${esc(a.txt)}</small></div></div>`
     : `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(cap(String(a.evento || 'Alerta').toLowerCase()))} <em>${esc(a.nivel === 'info' ? 'informativa' : a.nivel)}</em></b><small>${a.tipo === 'acp' ? 'SMN · aviso a muy corto plazo' : 'SMN · alerta oficial'}${a.hasta ? ' · hasta ' + esc(fH(a.hasta)) : ''}</small>${a.descripcion ? `<p>${esc(String(a.descripcion).slice(0, 200))}${String(a.descripcion).length > 200 ? '…' : ''}</p>` : ''}</div></div>`;
-  const lista = smn.map(it).join('') + pron.map(it).join('');
+  const lista = smn.map(it).join('') + obs.map(it).join('') + pron.map(it).join('');
   $('#alertas').innerHTML = `<div class="cab"><b>Alertas · ${esc(nombreSel())}</b><small>${smn.length ? `${smn.length} del SMN` : 'SMN sin alertas'}</small></div>${lista || '<p class="al-vacia">Sin alertas ni avisos para esta zona.</p>'}
     <div class="acc"><button id="bCompartir2"><svg><use href="#i-share"/></svg>Compartir</button><a href="https://www.smn.gob.ar/alertas" target="_blank" rel="noopener">Ver en el SMN</a></div>`;
   $('#bCompartir2').onclick = compartir;
@@ -251,26 +359,75 @@ function pintarAlertas() {
 
 /* ---------- capas: selector y leyenda ---------- */
 function pintarCapas() {
-  $('#capas').innerHTML = CAPAS.map(c => `<button data-capa="${c.k}" class="${S.capa === c.k ? 'on' : ''}" style="--c:${c.col}" aria-pressed="${S.capa === c.k}"><svg><use href="#${c.ico}"/></svg>${c.nom}</button>`).join('');
-  $('#capas').querySelectorAll('button').forEach(b => b.onclick = () => { S.capa = b.dataset.capa; aplicarCapa(); guardarUrl(); });
+  $('#capas').innerHTML = CAPAS.map(c => `<button data-capa="${c.k}" class="${S.capa === c.k ? 'on' : ''}" style="--c:${c.col}" aria-pressed="${S.capa === c.k}"><svg><use href="#${c.ico}"/></svg>${c.nom}</button>`).join('')
+    + `<span class="sep"></span><button data-est class="est${S.est ? ' on' : ''}" aria-pressed="${S.est}" title="Lo que miden ahora los aeropuertos (METAR)"><svg><use href="#i-plane"/></svg>Aeropuertos</button>`;
+  $('#capas').querySelectorAll('[data-capa]').forEach(b => b.onclick = () => { S.capa = b.dataset.capa; aplicarCapa(); guardarUrl(); });
+  $('#capas [data-est]').onclick = () => { S.est = !S.est; pintarCapas(); pintarEstaciones(); };
 }
 function pintarLeyenda() {
   const c = capaDe(S.capa), l = $('#leyenda');
-  const al = `<span class="al"><i style="background:#ffc94a"></i>Amarilla</span><span class="al"><i style="background:#ff9a3d"></i>Naranja</span><span class="al"><i style="background:#ff5b5b"></i>Roja</span>`;
-  if (c.esc) {
-    const min = c.esc[0][0], max = c.esc[c.esc.length - 1][0], grad = c.esc.map(([v, col]) => `${col} ${((v - min) / (max - min) * 100).toFixed(1)}%`).join(',');
-    l.innerHTML = `<div><b>${esc(c.tit)}</b><div class="barra" style="background:linear-gradient(90deg,${grad})"></div><div class="marcas num">${c.marcas.map(m => `<span>${m}</span>`).join('')}</div></div><span>${esc(c.u)}</span>${al}`;
-  } else l.innerHTML = `<b>${esc(c.tit)}</b>${al}`;
+  if (c.cat) l.innerHTML = `<b>${esc(c.tit)}</b>${c.esc.slice(2).map(([v, col], k) => `<span class="al"><i style="background:${col}"></i>${c.marcas[k + 1]}</span>`).join('')}`;
+  else if (c.esc) {
+    const min = c.esc[0][0], max = c.esc[c.esc.length - 1][0], pos = v => ((v - min) / (max - min) * 100).toFixed(1);
+    const grad = c.esc.map(([v, col]) => `${col} ${pos(v)}%`).join(',');
+    l.innerHTML = `<b>${esc(c.tit)} <small>${esc(c.u)}</small></b><div class="esc"><div class="barra" style="background:linear-gradient(90deg,${grad})"></div><div class="marcas num">${c.marcas.map(m => `<span style="left:${pos(m)}%">${String(m).replace('.', ',')}</span>`).join('')}</div></div>`;
+  } else l.innerHTML = `<b>${esc(c.tit)}</b>`;
 }
 function aplicarCapa() {
-  pintarCapas(); pintarLeyenda();
+  const c = capaDe(S.capa);
+  if (c.fija && S.t) { S.t = 0; pararPlay(); }
+  pintarCapas(); pintarLeyenda(); pintarTiempo();
   if (capaSat) { map.removeLayer(capaSat); capaSat = null; }
   if (S.capa === 'sat') {
     const t = new Date(Date.now() - 40 * 60e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 10) * 10, 0, 0);
     capaSat = L.tileLayer(`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png`, { pane: 'sat', maxNativeZoom: 7, opacity: .7 }).addTo(map);
   }
   if (capaCalor) capaCalor.dibujar();
-  pintarEtiquetas();
+  pintarEtiquetas(); pintarEstaciones();
+}
+
+/* ---------- línea de tiempo: ahora y las próximas horas ---------- */
+let tPlay = null;
+const nHoras = () => Math.max(1, (CLIMA.horas || []).length - H0);
+function etiquetaHora(t) {
+  const iso = CLIMA.horas && CLIMA.horas[H0 + t]; if (!iso || !t) return { a: 'Ahora', b: '' };
+  const d = new Date(iso + ':00'), hoy = new Date(CLIMA.horas[H0] + ':00');
+  const dia = d.toDateString() === hoy.toDateString() ? 'Hoy' : new Date(hoy.getTime() + 864e5).toDateString() === d.toDateString() ? 'Mañana' : cap(DIAS[d.getDay()]);
+  return { a: `${dia} ${hh(d.getHours())}`, b: `+${t} h` };
+}
+function pintarTiempo() {
+  const n = nHoras(), fija = capaDe(S.capa).fija, e = etiquetaHora(S.t);
+  $('#tiempo').classList.toggle('fija', !!fija);
+  $('#tHora').innerHTML = fija ? `<b>Ahora</b>` : `<b>${e.a}</b>${e.b ? `<small>${e.b}</small>` : ''}`;
+  const pct = n > 1 ? S.t / (n - 1) * 100 : 0;
+  $('#tMan').style.left = pct + '%'; $('#tRel').style.width = pct + '%';
+  const pi = $('#tPista'); pi.setAttribute('aria-valuemax', String(n - 1)); pi.setAttribute('aria-valuenow', String(S.t)); pi.setAttribute('aria-valuetext', e.a);
+  if (!pi.dataset.marcas && CLIMA.horas && CLIMA.horas.length) {
+    pi.dataset.marcas = '1';
+    pi.insertAdjacentHTML('beforeend', [...Array(n)].map((_, k) => { const h = HORA(H0 + k); return h === 0 || k === 0 ? `<span class="dia" style="left:${(k / (n - 1) * 100).toFixed(2)}%">${k ? etiquetaHora(k).a.replace(/ \d+ h$/, '') : 'Hoy'}</span>` : h % 6 === 0 ? `<span style="left:${(k / (n - 1) * 100).toFixed(2)}%">${h}</span>` : ''; }).join(''));
+  }
+  $('#tPlay use').setAttribute('href', tPlay ? '#i-pause' : '#i-play');
+}
+function irHora(t) {
+  const n = nHoras(); t = Math.max(0, Math.min(n - 1, Math.round(t)));
+  if (capaDe(S.capa).fija && t) { S.capa = 'lluvia'; }
+  if (t === S.t && capaCalor) return;
+  S.t = t; pintarCapas(); pintarLeyenda(); pintarTiempo();
+  if (capaCalor) capaCalor.dibujar();
+  pintarEtiquetas(); pintarEstaciones();
+}
+function pararPlay() { if (tPlay) { clearInterval(tPlay); tPlay = null; } if ($('#tPlay use')) $('#tPlay use').setAttribute('href', '#i-play'); }
+function iniciarTiempo() {
+  const pi = $('#tPista');
+  const desde = ev => { const r = pi.getBoundingClientRect(); return (ev.clientX - r.left) / r.width * (nHoras() - 1); };
+  pi.addEventListener('pointerdown', ev => { pararPlay(); pi.setPointerCapture(ev.pointerId); irHora(desde(ev)); const mv = e => irHora(desde(e)); pi.addEventListener('pointermove', mv); pi.addEventListener('pointerup', () => pi.removeEventListener('pointermove', mv), { once: true }); });
+  pi.addEventListener('keydown', ev => { const d = { ArrowRight: 1, ArrowLeft: -1, PageUp: 6, PageDown: -6 }[ev.key]; if (ev.key === 'Home') irHora(0); else if (d) { ev.preventDefault(); pararPlay(); irHora(S.t + d); } });
+  $('#tPlay').onclick = () => {
+    if (tPlay) { pararPlay(); return; }
+    if (capaDe(S.capa).fija) S.capa = 'lluvia';
+    tPlay = setInterval(() => irHora(S.t + 1 >= nHoras() ? 0 : S.t + 1), 650);
+    pintarTiempo();
+  };
 }
 
 /* ---------- filtros ---------- */
@@ -384,7 +541,7 @@ async function compartir() {
   x.textAlign = 'left';
   const titulo = top ? `Alerta ${top.nivel} por ${String(top.evento || 'clima').toLowerCase()}` : `${cp.nom} · ${nombreSel()}`;
   x.fillStyle = top ? (COL_AL[top.nivel] || '#eef2f6') : '#eef2f6'; x.font = '500 50px Outfit, sans-serif'; x.fillText(titulo.slice(0, 40), 60, 172);
-  x.fillStyle = '#94a0ad'; x.font = '400 28px Outfit, sans-serif'; x.fillText(`${nombreSel()}${S.sel.yo && S.yoProv ? ' · ' + provPor(S.yoProv).properties.nombre : ''} · ${cp.tit}`, 60, 218);
+  x.fillStyle = '#94a0ad'; x.font = '400 28px Outfit, sans-serif'; x.fillText(`${nombreSel()}${S.sel.yo && S.yoProv ? ' · ' + provPor(S.yoProv).properties.nombre : ''} · ${cp.tit}${S.t ? ' · ' + etiquetaHora(S.t).a : ''}`, 60, 218);
   if (p) {
     const dat = [[`${n0(p.t)}°`, wx(p.wc)[0]], [`${n1(p.d[0]?.[1])} mm`, 'lluvia hoy'], [`${n0(p.d[0]?.[5] || p.r)} km/h`, 'ráfagas'], [`${n0(p.h)}%`, 'humedad']];
     dat.forEach(([v, e], i) => { const xx = 60 + i * 245; x.fillStyle = '#eef2f6'; x.font = '300 58px Outfit, sans-serif'; x.fillText(v, xx, 1052); x.fillStyle = '#94a0ad'; x.font = '400 24px Outfit, sans-serif'; x.fillText(e, xx, 1100); });
@@ -417,8 +574,21 @@ async function cargarClima() {
 async function cargarAlertas() {
   try { const r = await fetch('api.php?accion=alertasPublicas', { cache: 'no-store' }); const j = await r.json(); ALERTAS = (j.alertas || []).filter(a => a.areas && a.areas.length); provinciasDeAlertas(); } catch (e) { ALERTAS = []; }
 }
+async function cargarObs() {
+  try {
+    const r = await fetch('api.php?accion=observaciones', { cache: 'no-store' }); const j = await r.json();
+    OBS = (j.estaciones || []).filter(e => e.lat && e.lng).map(e => ({ ...e, prov: PROV ? provDePunto(e.lat, e.lng) : null }));
+  } catch (e) { OBS = []; }
+}
+/* índice de la hora actual dentro del pronóstico por hora (hora de Argentina) */
+function horaActual() {
+  const ya = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 13) + ':00';
+  const hs = CLIMA.horas || []; let i = 0; hs.forEach((h, k) => { if (h <= ya) i = k; }); H0 = i;
+  if (S.t >= nHoras()) S.t = 0;
+}
 async function refrescar() {
-  await Promise.all([cargarClima(), cargarAlertas()]);
+  await Promise.all([cargarClima(), cargarAlertas(), cargarObs()]);
+  horaActual(); delete $('#tPista').dataset.marcas; $('#tPista').querySelectorAll('span').forEach(x => x.remove());
   dibujarAlertas(); aplicarCapa(); pintarAhora(); pintarAlertas();
 }
 
@@ -433,7 +603,7 @@ async function sesionAbierta() {
 
 async function iniciar() {
   sesionAbierta();
-  iniciarMapa(); iniciarFiltros(); pintarCapas(); pintarLeyenda();
+  iniciarMapa(); iniciarFiltros(); iniciarTiempo(); pintarCapas(); pintarLeyenda();
   try { PROV = await (await fetch('geo/provincias.geojson')).json(); } catch (e) { toast('No se pudo cargar el mapa de provincias'); return; }
   leerUrl();
   dibujarProvincias();
@@ -442,7 +612,7 @@ async function iniciar() {
   await refrescar();
   ubicar(false);
   setInterval(refrescar, 15 * 60e3);
-  window.__inicio = { S, elegir, compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
+  window.__inicio = { S, elegir, irHora, OBS: () => OBS, verificacion, prox: () => prox24(puntoRef()), CONF: () => CONF, compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
 }
 iniciar();
 })();

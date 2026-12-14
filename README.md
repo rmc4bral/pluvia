@@ -1,7 +1,7 @@
-# Pluvia v1.47 · Registro de lluvias
+# Pluvia v1.48 · Registro de lluvias
 
 ## Archivos
-- `inicio.html`, `inicio.css`, `inicio.js`: página de inicio pública en `/` (mapa del clima de Argentina, alertas, compartir). `geo/` tiene las provincias (INDEC simplificado) y los puntos de la grilla nacional.
+- `inicio.html`, `inicio.css`, `inicio.js`: página de inicio pública en `/` (mapa del clima de Argentina, alertas, compartir). Incluye línea de tiempo de 48 h, observaciones METAR de aeropuertos (NOAA AWC, dominio público), confianza entre modelos y verificación contra lo medido. `geo/` tiene las provincias (INDEC simplificado) y los puntos de la grilla nacional.
 - `index.html`, `style.css`, `app.js`: la aplicación de cuentas, en `/login` y `/dashboard` (rutas en `.htaccess`).
 - `terminos.html`: términos y condiciones en `/terminos`.
 - `api.php`: guarda los datos en `datos/pluvia.json` (la carpeta se crea sola y queda bloqueada al acceso web). Hace un respaldo diario y los conserva 60 días.

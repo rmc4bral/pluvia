@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.47 · rodma.dev
+ * Pluvia v1.48 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -173,16 +173,16 @@ function smn_feeds(): array {
     $e = getenv('PLUVIA_SMN_FEEDS');
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
-function traer(string $url, int $limite = 2000000): ?string {
-    $ua = 'Pluvia/1.30 (registro de lluvias; +https://pluvia.acopia.app)';
+function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
+    $ua = 'Pluvia/1.48 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
-        curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 8, CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_USERAGENT => $ua, CURLOPT_HTTPHEADER => ['Accept: application/xml, text/xml'], CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
+        curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_USERAGENT => $ua, CURLOPT_HTTPHEADER => ['Accept: application/json, application/xml, text/xml'], CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
         $b = curl_exec($c); $cod = (int)curl_getinfo($c, CURLINFO_RESPONSE_CODE); curl_close($c);
         return ($b !== false && $cod === 200 && strlen((string)$b) <= $limite) ? (string)$b : null;
     }
-    $ctx = stream_context_create(['http' => ['timeout' => 8, 'user_agent' => $ua, 'follow_location' => 0, 'ignore_errors' => true]]);
+    $ctx = stream_context_create(['http' => ['timeout' => $espera, 'user_agent' => $ua, 'follow_location' => 0, 'ignore_errors' => true]]);
     $b = @file_get_contents($url, false, $ctx, 0, $limite + 1);
     $cod = isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m) ? (int)$m[1] : 0;
     return ($b !== false && $cod === 200 && strlen($b) <= $limite) ? $b : null;
@@ -321,33 +321,79 @@ if ($accion === 'alertasPublicas' && $metodo === 'GET') {
     });
     publico_salir($d + ['alertas' => []], 300);
 }
+/* ---------- observaciones de aeropuertos (METAR) ----------
+   AviationWeather.gov (NOAA), dominio público, sin clave, hasta 100 pedidos por minuto: acá se pide
+   uno cada 10 minutos para todo el país y se comparte entre todos los visitantes. */
+function url_metar(): string { return getenv('PLUVIA_METAR') ?: 'https://aviationweather.gov/api/data/metar'; }
+function fenomeno(string $raw): string {
+    // fenómeno presente del METAR: TS tormenta, RA lluvia, DZ llovizna, SN nieve, GR granizo, FG niebla, BR neblina
+    foreach (preg_split('/\s+/', trim($raw)) as $i => $t) {
+        if ($i < 2) continue;
+        if (preg_match('/^(\+|-|VC)?(TS|SH|FZ)?((RA|DZ|SN|GR|GS|PL|SG)+|FG|BR|HZ|DU|FU)$/', $t) || preg_match('/^(\+|-|VC)?TS$/', $t)) return $t;
+    }
+    return '';
+}
+function observaciones(): array {
+    return cache_pub('metar', 600, function () {
+        $q = http_build_query(['bbox' => '-56,-74,-21,-53', 'format' => 'json', 'hours' => 2]);
+        $t = traer(url_metar() . '?' . $q, 3000000, 12);
+        $j = $t ? json_decode($t, true) : null;
+        if (!is_array($j)) return null;
+        $vistos = []; $out = [];
+        foreach ($j as $o) {
+            $id = (string)($o['icaoId'] ?? '');
+            if (!preg_match('/^SA[A-Z]{2}$/', $id) || isset($vistos[$id])) continue;   // SAxx: aeropuertos argentinos
+            if (!isset($o['lat'], $o['lon'])) continue;
+            $vistos[$id] = 1;
+            $kt = fn($v) => is_numeric($v) ? round($v * 1.852) : null;
+            $raw = (string)($o['rawOb'] ?? '');
+            $wx = trim((string)($o['wxString'] ?? '')) ?: fenomeno(preg_replace('/\sRMK.*$/', '', $raw));
+            $nom = trim(preg_replace('/\s*,\s*AR$/', '', (string)($o['name'] ?? $id)));
+            $out[] = ['id' => $id, 'nom' => mb_substr($nom, 0, 60), 'lat' => round((float)$o['lat'], 3), 'lng' => round((float)$o['lon'], 3),
+                't' => is_numeric($o['temp'] ?? null) ? (float)$o['temp'] : null, 'td' => is_numeric($o['dewp'] ?? null) ? (float)$o['dewp'] : null,
+                'dir' => is_numeric($o['wdir'] ?? null) ? (int)$o['wdir'] : null, 'v' => $kt($o['wspd'] ?? null), 'r' => $kt($o['wgst'] ?? null),
+                'wx' => mb_substr($wx, 0, 12), 'hora' => is_numeric($o['obsTime'] ?? null) ? (int)$o['obsTime'] : (strtotime((string)($o['reportTime'] ?? '')) ?: null)];
+        }
+        return $out ? ['hora' => date('c'), 'estaciones' => $out] : null;
+    });
+}
+if ($accion === 'observaciones' && $metodo === 'GET') publico_salir(observaciones() + ['estaciones' => []], 300);
+
 function url_meteo(): string { return getenv('PLUVIA_OPENMETEO') ?: 'https://api.open-meteo.com/v1/forecast'; }
 if ($accion === 'climaPais' && $metodo === 'GET') {
     $d = cache_pub('clima-pais', 1800, function () {
         $pts = json_decode((string)@file_get_contents(__DIR__ . '/geo/puntos.json'), true);
         if (!is_array($pts) || !$pts) return null;
+        // también se pronostica sobre cada aeropuerto, para comparar el modelo con lo observado
+        foreach (array_slice(observaciones()['estaciones'] ?? [], 0, 70) as $e) $pts[] = ['id' => $e['id'], 'lat' => $e['lat'], 'lng' => $e['lng'], 'prov' => null, 'aero' => 1];
         $q = http_build_query([
             'latitude' => implode(',', array_map(fn($p) => $p['lat'], $pts)),
             'longitude' => implode(',', array_map(fn($p) => $p['lng'], $pts)),
             'current' => 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cape,is_day',
+            'hourly' => 'temperature_2m,precipitation,precipitation_probability,weather_code,wind_gusts_10m,wind_direction_10m',
             'daily' => 'weather_code,precipitation_sum,precipitation_probability_max,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max',
-            'forecast_days' => 3, 'timezone' => 'America/Argentina/Buenos_Aires', 'wind_speed_unit' => 'kmh',
+            'forecast_days' => 3, 'forecast_hours' => 48, 'timezone' => 'America/Argentina/Buenos_Aires', 'wind_speed_unit' => 'kmh',
         ]);
-        $t = traer(url_meteo() . '?' . $q, 4000000);
+        $t = traer(url_meteo() . '?' . $q, 12000000, 25);
         $j = $t ? json_decode($t, true) : null;
         if (!is_array($j)) return null;
         if (isset($j['latitude'])) $j = [$j];
-        $out = [];
+        $out = []; $horas = null;
+        $r1 = fn($a) => array_map(fn($v) => $v === null ? null : round($v, 1), $a ?? []);
+        $r0 = fn($a) => array_map(fn($v) => $v === null ? null : (int)round($v), $a ?? []);
         foreach ($pts as $k => $p) {
             $r = $j[$k] ?? null; if (!$r || !isset($r['current'])) continue;
-            $c = $r['current']; $dd = $r['daily'] ?? [];
-            $out[] = ['id' => $p['id'], 'lat' => $p['lat'], 'lng' => $p['lng'], 'prov' => $p['prov'], 'cap' => $p['cap'] ?? null,
+            $c = $r['current']; $dd = $r['daily'] ?? []; $hh = $r['hourly'] ?? [];
+            if ($horas === null && !empty($hh['time'])) $horas = $hh['time'];
+            $out[] = ['id' => $p['id'], 'lat' => $p['lat'], 'lng' => $p['lng'], 'prov' => $p['prov'], 'cap' => $p['cap'] ?? null] + (!empty($p['aero']) ? ['aero' => 1] : []) + [
                 't' => $c['temperature_2m'] ?? null, 'st' => $c['apparent_temperature'] ?? null, 'h' => $c['relative_humidity_2m'] ?? null, 'pp' => $c['precipitation'] ?? 0,
                 'wc' => $c['weather_code'] ?? 0, 'v' => $c['wind_speed_10m'] ?? 0, 'r' => $c['wind_gusts_10m'] ?? 0, 'dir' => $c['wind_direction_10m'] ?? 0,
                 'cape' => $c['cape'] ?? 0, 'dia' => $c['is_day'] ?? 1,
-                'd' => array_map(null, $dd['weather_code'] ?? [], $dd['precipitation_sum'] ?? [], $dd['precipitation_probability_max'] ?? [], $dd['temperature_2m_max'] ?? [], $dd['temperature_2m_min'] ?? [], $dd['wind_gusts_10m_max'] ?? [])];
+                'd' => array_map(null, $dd['weather_code'] ?? [], $dd['precipitation_sum'] ?? [], $dd['precipitation_probability_max'] ?? [], $dd['temperature_2m_max'] ?? [], $dd['temperature_2m_min'] ?? [], $dd['wind_gusts_10m_max'] ?? []),
+                // por hora, 48 h: temperatura, lluvia, probabilidad, código, ráfagas y dirección
+                'hs' => [$r1($hh['temperature_2m'] ?? []), $r1($hh['precipitation'] ?? []), $r0($hh['precipitation_probability'] ?? []), $r0($hh['weather_code'] ?? []), $r0($hh['wind_gusts_10m'] ?? []), $r0($hh['wind_direction_10m'] ?? [])]];
         }
-        return $out ? ['hora' => date('c'), 'puntos' => $out] : null;
+        return $out ? ['hora' => date('c'), 'horas' => $horas, 'puntos' => $out] : null;
     });
     publico_salir($d + ['puntos' => []], 900);
 }

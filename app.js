@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.39';
+const VERSION = '1.40';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -44,7 +44,7 @@ let DB = vacio();
 const S = {
   campoId: null, sel: null, edit: false, tool: null, dibujo: [],
   periodo: { tipo: 'mes', ancla: hoy(), desde: null, hasta: null },
-  serie: 'campo', capa: 'radio', base: 'mono', sat: 'none', ver: { lotes: true, nombres: true, kml: true }, climaFuente: 'gps', geo: null,
+  serie: 'campo', cmp: 'prev', gFoco: null, capa: 'radio', base: 'mono', sat: 'none', ver: { lotes: true, nombres: true, kml: true }, climaFuente: 'gps', geo: null,
   fFecha: hoy(), fMM: '', fObs: ''
 };
 let geoVer = 0, regVer = 0;
@@ -337,7 +337,7 @@ setInterval(() => { if (servidor && $('#sync').classList.contains('err')) subir(
 window.addEventListener('online', () => { if (servidor) subir(0); });
 window.addEventListener('pagehide', () => { if (servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; subir(0); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && servidor && tGuardarActivo()) { clearTimeout(tGuardar); tGuardarFin = 0; subir(0); } });
-const guardarUI = () => ls.set(LS_UI, JSON.stringify({ uiv: 5, base: S.base, campoId: S.campoId, tipo: S.periodo.tipo, capa: S.capa, sat: S.sat, clima: S.climaFuente, ver: S.ver }));
+const guardarUI = () => ls.set(LS_UI, JSON.stringify({ uiv: 5, base: S.base, campoId: S.campoId, tipo: S.periodo.tipo, capa: S.capa, sat: S.sat, clima: S.climaFuente, ver: S.ver, cmp: S.cmp }));
 
 /* ================= campo de ejemplo ================= */
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -522,7 +522,7 @@ const RAMPA = ['#e3f0fb', '#c6e0f6', '#9fcbef', '#74b2e6', '#4a96d9', '#2b79c6',
 const RAMPA_RGB = RAMPA.map(h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; });
 const CLASES = ['Ligera', 'Moderada', 'Fuerte', 'Extrema'];
 let CORTES = [0, 5, 20, 50, 100];
-function niceMax(v) { if (v <= 0) return 1; const e = 10 ** Math.floor(Math.log10(v)); const f = v / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; }
+function niceMax(v) { if (v <= 0) return 1; const e = 10 ** Math.floor(Math.log10(v)); const f = v / e; return ([1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(x => f <= x) || 10) * e; }
 /* un día usa la escala fija de intensidad; los períodos más largos, cuartos del máximo registrado */
 function fijarCortes(maxV) {
   if (S.periodo.tipo === 'dia') CORTES = [0, 5, 20, 50, 100];
@@ -984,68 +984,100 @@ function guardarRegistro() {
 
 /* ================= estadística ================= */
 let G = { datos: [], modo: 'barras', prom: null };
+/* ================= estadísticas =================
+ * Curvas de lluvia acumulada día a día (o mes a mes en la vista anual):
+ *  - Todos los campos: una curva, el promedio por área de toda la superficie.
+ *  - Un campo: la curva del campo más una por pluviómetro (registro real, sin promediar).
+ *  - Comparación: el mismo cálculo en el período anterior o en el del año pasado, punteado.
+ *  - Debajo, la lluvia de cada día (o mes) en barras finas.
+ */
+const COL_P = ['#4cb4ff', '#a78bfa', '#34d399', '#fbbf24', '#f472b6', '#7dd3fc', '#c4b5fd', '#5eead4', '#fda4af', '#93c5fd', '#fcd34d', '#86efac'];
+function cubetas(a, b, mensual) {
+  const out = [], tipo = S.periodo.tipo;
+  if (mensual) {
+    for (let d = parse(a.slice(0, 8) + '01'); ymd(d) <= b; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+      const x = ymd(d) < a ? a : ymd(d), fin = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)), y = fin > b ? b : fin;
+      out.push({ a: x, b: y, lab: `${cap(MES[d.getMonth()])} ${d.getFullYear()}`, corto: cap(M3[d.getMonth()]), nivel: 'mes' });
+    }
+  } else for (let d = parse(a); ymd(d) <= b; d = addD(d, 1)) {
+    const f = ymd(d);
+    out.push({ a: f, b: f, lab: cap(txFecha(f)), corto: tipo === 'semana' ? `${cap(D3[d.getDay()])} ${d.getDate()}` : String(d.getDate()), nivel: 'dia' });
+  }
+  return out;
+}
+/* período con el que se compara: el anterior (mes anterior, semana anterior…) o el mismo del año pasado */
+function rangoCmp() {
+  const [a, b] = rangoS(), t = S.periodo.tipo, A = parse(a);
+  if (S.cmp === 'anio') {
+    const nom = t === 'mes' ? `${cap(MES[A.getMonth()])} ${A.getFullYear() - 1}` : t === 'anio' ? String(A.getFullYear() - 1) : t === 'dia' ? `Mismo día de ${A.getFullYear() - 1}` : `Mismo período de ${A.getFullYear() - 1}`;
+    return { a: menosAnio(a), b: menosAnio(b), nom };
+  }
+  if (t === 'dia') { const d = ymd(addD(A, -1)); return { a: d, b: d, nom: 'Día anterior' }; }
+  if (t === 'semana') return { a: ymd(addD(A, -7)), b: ymd(addD(parse(b), -7)), nom: 'Semana anterior' };
+  if (t === 'mes') { const p = new Date(A.getFullYear(), A.getMonth() - 1, 1); return { a: ymd(p), b: ymd(new Date(p.getFullYear(), p.getMonth() + 1, 0)), nom: cap(MES[p.getMonth()]) + (p.getFullYear() !== A.getFullYear() ? ' ' + p.getFullYear() : '') }; }
+  if (t === 'anio') return { a: `${A.getFullYear() - 1}-01-01`, b: `${A.getFullYear() - 1}-12-31`, nom: String(A.getFullYear() - 1) };
+  const n = diasEntre(a, b); return { a: ymd(addD(A, -n)), b: ymd(addD(A, -1)), nom: 'Período anterior' };
+}
+const acumular = vs => { let s = 0; return vs.map(v => (s += v)); };
 function renderEstad(anim = true) {
   const cs = camposVis(), todosPs = cs.flatMap(x => pluvs(x)), nomG = esTodos() ? 'Todos los campos' : (cs[0] ? cs[0].nombre : '');
+  if (!S.cmp) S.cmp = 'prev';
   $('#pCtl').innerHTML = htmlPeriodo();
-  if (!cs.length) { G = { datos: [], modo: 'barras' }; dibujarGraf(false); $('#kpis').innerHTML = ''; $('#rank').innerHTML = ''; return; }
-  const [a, b] = rangoS(), tipo = S.periodo.tipo;
-  let serie = S.serie === 'campo' ? null : todosPs.find(p => p.id === S.serie);
-  if (!serie) S.serie = 'campo';
-  $('#serieBtn span').textContent = serie ? serie.nombre : esTodos() ? 'Promedio ponderado de todos' : 'Promedio ponderado del campo';
+  $('#gCmp').innerHTML = `<span class="eti">Comparar con</span>${[['prev', 'Período anterior'], ['anio', 'Año anterior'], ['no', 'Nada']].map(([k, t]) => `<button data-act="gcmp" data-v="${k}" class="${S.cmp === k ? 'on' : ''}">${k === 'prev' ? rangoCmpNombre() : t}</button>`).join('')}`;
   $('#gSub').textContent = `${nomG} · ${etiquetaPeriodo()}`;
   $('#campoEst span').textContent = nomG;
-  const vDia = f => serie ? diaP(serie.id, f) : diaG(f);
-  const vRango = (x, y) => serie ? sumP(serie.id, x, y) : promG(x, y);
+  if (!cs.length) { G = { cub: [], modo: 'lineas', series: [] }; dibujarGraf(false); $('#kpis').innerHTML = ''; $('#rank').innerHTML = ''; $('#gLey').innerHTML = ''; return; }
+  const [a, b] = rangoS(), tipo = S.periodo.tipo, cmp = S.cmp !== 'no' ? rangoCmp() : null;
   const nomP = p => esTodos() ? `${p.nombre} · ${(DB.campos.find(x => x.id === p.campoId) || {}).nombre || ''}` : p.nombre;
-  const datos = [];
-  let modo = 'barras', mensual = false;
+  if (S.gFoco && !todosPs.some(p => p.id === S.gFoco)) S.gFoco = null;
+
   if (tipo === 'dia') {
-    modo = 'pluv';
-    todosPs.forEach(p => datos.push({ lab: nomP(p), corto: p.nombre, v: diaP(p.id, a), pid: p.id, nivel: 'pluv' }));
+    // un día: barras por pluviómetro y el promedio del área como referencia
+    const datos = todosPs.map(p => ({ lab: nomP(p), corto: p.nombre, v: diaP(p.id, a), pid: p.id, nivel: 'pluv' }));
+    G = { modo: 'dia', datos, prom: diaG(a), cmpV: cmp ? diaG(cmp.a) : null, cmpNom: cmp ? cmp.nom : '' };
   } else {
-    mensual = tipo === 'anio' || (tipo === 'rango' && diasEntre(a, b) > 62);
-    if (mensual) {
-      for (let d = parse(a.slice(0, 8) + '01'); ymd(d) <= b; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
-        const x = ymd(d) < a ? a : ymd(d), fin = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)), y = fin > b ? b : fin;
-        datos.push({ lab: `${cap(MES[d.getMonth()])} ${d.getFullYear()}`, corto: cap(M3[d.getMonth()]), v: vRango(x, y), a: x, nivel: 'mes' });
-      }
-    } else {
-      for (let d = parse(a); ymd(d) <= b; d = addD(d, 1)) {
-        const f = ymd(d);
-        datos.push({ lab: cap(txFecha(f)), corto: tipo === 'semana' ? `${cap(D3[d.getDay()])} ${d.getDate()}` : String(d.getDate()), v: vDia(f), a: f, nivel: 'dia' });
-      }
+    const mensual = tipo === 'anio' || (tipo === 'rango' && diasEntre(a, b) > 62);
+    const cub = cubetas(a, b, mensual);
+    const series = [];
+    const vPri = cub.map(c => c.nivel === 'mes' ? promG(c.a, c.b) : diaG(c.a));
+    series.push({ id: 'pri', nom: esTodos() ? 'Todos los campos' : 'Promedio del campo', col: 'var(--ink)', ancho: 2.6, area: true, v: vPri, cum: acumular(vPri) });
+    const ps = esTodos() ? todosPs.filter(p => p.id === S.gFoco) : todosPs;
+    ps.forEach((p, i) => { const v = cub.map(c => c.nivel === 'mes' ? sumP(p.id, c.a, c.b) : diaP(p.id, c.a)); series.push({ id: p.id, nom: nomP(p), corto: p.nombre, col: COL_P[(esTodos() ? todosPs.indexOf(p) : i) % COL_P.length], ancho: 1.6, v, cum: acumular(v) }); });
+    let comp = null;
+    if (cmp) {
+      const cc = cubetas(cmp.a, cmp.b, mensual), v = cc.map(c => c.nivel === 'mes' ? promG(c.a, c.b) : diaG(c.a));
+      comp = { id: 'cmp', nom: cmp.nom, v, cum: acumular(v), cub: cc };
     }
+    const hoyS = hoy(), hasta = cub.reduce((k, c, i) => c.a <= hoyS ? i : k, -1);
+    G = { modo: 'lineas', cub, series, comp, mensual, hasta: hasta < 0 ? cub.length - 1 : hasta };
   }
-  G = { datos, modo, prom: modo === 'pluv' ? diaG(a) : null };
-  $('#lyBar').textContent = modo === 'pluv' ? 'mm por pluviómetro' : mensual ? 'mm por mes' : 'mm por día';
-  $('#lyAcu').innerHTML = modo === 'pluv' ? '<i class="la"></i>Promedio ponderado' : '<i class="la"></i>Acumulado';
   dibujarGraf(anim);
+  pintarLeyenda();
 
   // indicadores
-  const anioPrev = parse(a).getFullYear() - 1;
+  const vRango = (x, y) => promG(x, y);
   let k;
   if (tipo === 'dia') {
-    const vals = datos.map(d => d.v), mx = datos.reduce((m, d) => d.v > m.v ? d : m, { v: -1 }), mn = datos.reduce((m, d) => d.v < m.v ? d : m, { v: 1e9 });
-    const prev = promG(menosAnio(a), menosAnio(a));
+    const vals = G.datos.map(d => d.v), mx = G.datos.reduce((m, d) => d.v > m.v ? d : m, { v: -1 }), mn = G.datos.reduce((m, d) => d.v < m.v ? d : m, { v: 1e9 });
     k = [
-      ['Promedio ponderado', `${fmm(G.prom)} <small>mm</small>`, 'según el área de cada pluviómetro'],
-      ['Máximo', `${fmm(Math.max(0, ...vals))} <small>mm</small>`, mx.v > 0 ? esc(mx.lab) : 'sin lluvia registrada'],
-      ['Mínimo', `${fmm(vals.length ? Math.min(...vals) : 0)} <small>mm</small>`, mn.v < 1e9 ? esc(mn.lab) : '—'],
-      [`Mismo día de ${anioPrev}`, `${fmm(prev)} <small>mm</small>`, 'promedio ponderado']
+      ['Promedio por área', fmm(G.prom), 'mm', `${todosPs.length} pluviómetro${todosPs.length === 1 ? '' : 's'}`],
+      ['Máximo', fmm(Math.max(0, ...vals)), 'mm', mx.v > 0 ? esc(mx.lab) : 'sin lluvia registrada'],
+      ['Mínimo', fmm(vals.length ? Math.min(...vals) : 0), 'mm', mn.v < 1e9 ? esc(mn.lab) : '—'],
+      cmp ? [esc(cmp.nom), fmm(G.cmpV), 'mm', difTxt(G.prom, G.cmpV)] : ['Comparación', '—', '', 'elegí con qué comparar']
     ];
   } else {
     const tot = vRango(a, b), n = diasEntre(a, b);
     let dl = 0, mx = 0, mxF = '';
-    if (n <= 1200) for (let d = parse(a); ymd(d) <= b; d = addD(d, 1)) { const f = ymd(d), v = vDia(f); if (v >= .2) dl++; if (v > mx) { mx = v; mxF = f; } }
-    const prev = vRango(menosAnio(a), menosAnio(b)), dif = tot - prev;
+    if (n <= 1200) for (let d = parse(a); ymd(d) <= b; d = addD(d, 1)) { const f = ymd(d), v = diaG(f); if (v >= .2) dl++; if (v > mx) { mx = v; mxF = f; } }
+    const prev = cmp ? vRango(cmp.a, cmp.b) : null;
     k = [
-      ['Acumulado', `${fmm(tot)} <small>mm</small>`, serie ? esc(serie.nombre) : 'promedio ponderado por área'],
-      ['Días con lluvia', `${dl} <small>de ${n}</small>`, n > 0 ? `${Math.round(dl / n * 100)} % del período` : ''],
-      ['Máximo diario', `${fmm(mx)} <small>mm</small>`, mxF ? esc(cap(txFecha(mxF))) : 'sin lluvia registrada'],
-      [`Mismo período ${anioPrev}`, `${fmm(prev)} <small>mm</small>`, prev || tot ? `<span class="${dif >= 0 ? 'up' : 'dn'}">${dif >= 0 ? '+' : '−'}${fmm(Math.abs(dif))} mm este año</span>` : 'sin datos para comparar']
+      ['Acumulado', fmm(tot), 'mm', esTodos() ? 'promedio por área de todos los campos' : 'promedio por área del campo'],
+      cmp ? [`vs. ${esc(cmp.nom)}`, `${tot - prev >= 0 ? '+' : '−'}${fmm(Math.abs(tot - prev))}`, 'mm', `${esc(cmp.nom)}: ${fmm(prev)} mm${prev > 0 ? ` · ${tot >= prev ? '+' : '−'}${Math.round(Math.abs(tot - prev) / prev * 100)} %` : ''}`, tot - prev >= 0 ? 'up' : 'dn'] : ['Comparación', '—', '', 'elegí con qué comparar'],
+      ['Días con lluvia', String(dl), `de ${n}`, n > 0 ? `${Math.round(dl / n * 100)} % del período` : ''],
+      ['Máximo diario', fmm(mx), 'mm', mxF ? esc(cap(txFecha(mxF))) : 'sin lluvia registrada']
     ];
   }
-  $('#kpis').innerHTML = k.map(([e, v, s]) => `<div><span class="eti">${e}</span><b class="num">${v}</b><em>${s}</em></div>`).join('').replace(/<em><span class="(up|dn)">/g, '<em class="$1"><span>');
+  $('#kpis').innerHTML = k.map(([e, v, u, s, cls]) => `<div${cls ? ` class="k-${cls}"` : ''}><span class="eti">${e}</span><b class="num">${v}${u ? ` <small>${u}</small>` : ''}</b><em>${s}</em></div>`).join('');
 
   // ranking por pluviómetro
   const filas = todosPs.map(p => ({ p, v: sumP(p.id, a, b), ha: sectores(DB.campos.find(x => x.id === p.campoId)).por[p.id]?.ha || 0 })).sort((x, y) => y.v - x.v);
@@ -1055,68 +1087,144 @@ function renderEstad(anim = true) {
   const elegida = !todosR && S.sel && filas.find(f => f.p.id === S.sel && !vis.includes(f));
   if (elegida) vis = [...vis.slice(0, MAXR - 1), elegida];
   const resto = filas.length - vis.length;
-  const fila = f => `<button class="rk${S.sel === f.p.id ? ' on' : ''}" data-act="rkp" data-v="${esc(f.p.id)}"><span>${esc(f.p.nombre)}<small>${esTodos() ? esc((DB.campos.find(x => x.id === f.p.campoId) || {}).nombre || '') + ' · ' : ''}${fha(f.ha)} ha</small></span><b class="num">${fmm(f.v)} mm</b><i style="--w:${(f.v / mxr * 100).toFixed(1)}%"></i></button>`;
+  const colDe = p => G.series ? (G.series.find(s => s.id === p.id) || {}).col : null;
+  const fila = f => `<button class="rk${S.sel === f.p.id ? ' on' : ''}" data-act="rkp" data-v="${esc(f.p.id)}"${colDe(f.p) ? ` style="--c:${colDe(f.p)}"` : ''}><span>${esc(f.p.nombre)}<small>${esTodos() ? esc((DB.campos.find(x => x.id === f.p.campoId) || {}).nombre || '') + ' · ' : ''}${fha(f.ha)} ha</small></span><b class="num">${fmm(f.v)} mm</b><i style="--w:${(f.v / mxr * 100).toFixed(1)}%"></i></button>`;
   $('#rankN').textContent = filas.length > MAXR ? `${vis.length} de ${filas.length}` : '';
   $('#rank').innerHTML = filas.length ? vis.map(fila).join('') + (filas.length > MAXR ? `<button class="rk-mas" data-act="rkmas">${todosR ? 'Mostrar solo los 8 con más lluvia' : `Ver ${resto} pluviómetro${resto > 1 ? 's' : ''} más`}<svg class="${todosR ? 'arriba' : ''}"><use href="#i-chd"/></svg></button>` : '')
     : `<p class="vacio">Tocá «Agregar pluviómetro» sobre el mapa para ubicarlos.</p>`;
 }
+function rangoCmpNombre() {
+  const t = S.periodo.tipo;
+  return t === 'dia' ? 'Día anterior' : t === 'semana' ? 'Semana anterior' : t === 'mes' ? 'Mes anterior' : t === 'anio' ? 'Año anterior' : 'Período anterior';
+}
+const difTxt = (v, p) => p > 0 || v > 0 ? `${v >= p ? '+' : '−'}${fmm(Math.abs(v - p))} mm respecto de hoy` : 'sin lluvia en ambos';
+function pintarLeyenda() {
+  const l = $('#gLey'); if (!l) return;
+  if (G.modo !== 'lineas') { l.innerHTML = `<span class="lg-it"><i style="--c:#4cb4ff"></i>mm por pluviómetro</span><span class="lg-it"><i class="lin" style="--c:var(--ink)"></i>Promedio por área</span>${G.cmpV != null ? `<span class="lg-it cmp"><i class="lin pun"></i>${esc(G.cmpNom)}</span>` : ''}`; return; }
+  const it = s => `<button class="lg-it${S.gFoco === s.id ? ' on' : ''}${S.gFoco && S.gFoco !== s.id && s.id !== 'pri' ? ' off' : ''}" data-act="gfoco" data-v="${esc(s.id)}" style="--c:${s.col}"><i class="lin"></i>${esc(s.corto || s.nom)}<b class="num">${fmm(s.cum[Math.min(G.hasta, s.cum.length - 1)] || 0)}</b></button>`;
+  l.innerHTML = G.series.map(it).join('') + (G.comp ? `<span class="lg-it cmp"><i class="lin pun"></i>${esc(G.comp.nom)}<b class="num">${fmm(G.comp.cum[G.comp.cum.length - 1] || 0)}</b></span>` : '');
+}
+/* curva suave que no se pasa de los puntos (monótona) */
+function curva(pts) {
+  if (pts.length < 2) return pts.length ? `M${pts[0][0]} ${pts[0][1]}` : '';
+  const n = pts.length, dx = [], m = [], t = [];
+  for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1][0] - pts[i][0]; m[i] = (pts[i + 1][1] - pts[i][1]) / (dx[i] || 1); }
+  t[0] = m[0]; t[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2;
+  for (let i = 0; i < n - 1; i++) { if (m[i] === 0) { t[i] = 0; t[i + 1] = 0; continue; } const a = t[i] / m[i], b = t[i + 1] / m[i], h = a * a + b * b; if (h > 9) { const s = 3 / Math.sqrt(h); t[i] = s * a * m[i]; t[i + 1] = s * b * m[i]; } }
+  let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) { const h = dx[i] / 3; d += `C${(pts[i][0] + h).toFixed(1)} ${(pts[i][1] + t[i] * h).toFixed(1)} ${(pts[i + 1][0] - h).toFixed(1)} ${(pts[i + 1][1] - t[i + 1] * h).toFixed(1)} ${pts[i + 1][0].toFixed(1)} ${pts[i + 1][1].toFixed(1)}`; }
+  return d;
+}
 function dibujarGraf(anim) {
   const s = $('#graf'); if (!s) return;
   const W = s.clientWidth, H = s.clientHeight; if (!W || !H) return;
-  const d = G.datos, n = d.length, chico = W < 520;
-  if (!n) { s.innerHTML = `<text class="g-vac" x="${W / 2}" y="${H / 2}" text-anchor="middle">No hay pluviómetros en este campo</text>`; return; }
-  const barras = G.modo === 'barras';
-  const m = { l: chico ? 34 : 44, r: barras ? (chico ? 40 : 52) : 14, t: 22, b: 30 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
-  const ymax = niceMax(Math.max(1, G.prom || 0, ...d.map(x => x.v)));
-  let acc = 0; const cum = d.map(x => (acc += x.v)); const cmax = niceMax(Math.max(1, acc));
-  const bw = iw / n, w = Math.max(2, Math.min(bw * .62, 48)), y = v => m.t + ih - v / ymax * ih;
-  let h = '<defs><linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#74b2e6"/><stop offset="1" stop-color="#1b5eab"/></linearGradient></defs>';
-  for (let i = 0; i <= 4; i++) {
-    const v = ymax * i / 4, yy = y(v).toFixed(1);
-    h += `<line class="${i ? 'grid' : 'base'}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text x="${m.l - 8}" y="${+yy + 4}" text-anchor="end">${fmm(v)}</text>`;
-    if (barras) h += `<text class="g-c" x="${W - m.r + 8}" y="${m.t + ih - cmax * i / 4 / cmax * ih + 4}">${fmm(cmax * i / 4)}</text>`;
+  const chico = W < 520;
+  s.classList.toggle('quieto', !anim); s.classList.remove('vis');
+  if (G.modo === 'dia') return dibujarDia(s, W, H, chico, anim);
+  const cub = G.cub || [], n = cub.length;
+  if (!n || !G.series.length) { s.innerHTML = `<text class="g-vac" x="${W / 2}" y="${H / 2}" text-anchor="middle">No hay pluviómetros en este campo</text>`; return; }
+  const tira = chico ? 44 : 56, m = { l: chico ? 30 : 38, r: chico ? 46 : 64, t: 16, b: 26 };
+  const iw = W - m.l - m.r, ihT = H - m.t - m.b - tira - 18, y0 = m.t + ihT, yT = H - m.b - tira, yTb = H - m.b;
+  const fin = s2 => s2.cum[Math.min(G.hasta, s2.cum.length - 1)] || 0;
+  const visibles = G.series.filter(x => !(S.gFoco && x.id !== 'pri' && x.id !== S.gFoco && esTodos()));
+  const cmax = niceMax(Math.max(1, ...visibles.map(fin), G.comp ? Math.max(...G.comp.cum, 0) : 0));
+  const bw = iw / n, X = i => m.l + bw * i + bw / 2, Y = v => y0 - v / cmax * ihT;
+  let h = `<defs><linearGradient id="gArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4cb4ff" stop-opacity=".28"/><stop offset="1" stop-color="#4cb4ff" stop-opacity="0"/></linearGradient></defs>`;
+  for (let i = 0; i <= 3; i++) { const v = cmax * i / 3, yy = Y(v).toFixed(1); h += `<line class="${i ? 'grid' : 'base'}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text class="g-y" x="${m.l - 8}" y="${+yy + 4}" text-anchor="end">${fmm(v)}</text>`; }
+  // comparación (punteada, detrás)
+  if (G.comp) {
+    const pts = G.comp.cum.slice(0, n).map((v, i) => [X(i), Y(v)]);
+    h += `<path class="g-cmp" d="${curva(pts)}" pathLength="1"/>`;
+    const u = pts[pts.length - 1]; if (u) h += `<text class="g-fin cmp" x="${(W - m.r + 8).toFixed(1)}" y="${(u[1] + 4).toFixed(1)}">${fmm(G.comp.cum[pts.length - 1])}</text>`;
   }
-  h += `<text x="${m.l - 8}" y="${m.t - 9}" text-anchor="end">mm</text>`;
-  const paso = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / (chico ? 34 : 48)))));
+  // curvas: primero los pluviómetros, arriba la principal
+  const orden = [...G.series.filter(x => x.id !== 'pri'), G.series[0]];
+  const finales = [];
+  orden.forEach((x, k) => {
+    const pts = x.cum.slice(0, G.hasta + 1).map((v, i) => [X(i), Y(v)]), d = curva(pts);
+    const dim = S.gFoco && x.id !== 'pri' && x.id !== S.gFoco ? ' dim' : '', foco = S.gFoco === x.id ? ' foco' : '';
+    if (x.area) h += `<path class="g-area" d="${d}L${pts[pts.length - 1][0].toFixed(1)} ${y0}L${pts[0][0].toFixed(1)} ${y0}Z"/>`;
+    h += `<path class="g-lin${x.id === 'pri' ? ' pri' : ''}${dim}${foco}" d="${d}" pathLength="1" style="--c:${x.col};--w:${x.ancho};--d:${Math.min(k * 60, 480)}ms"/>`;
+    const u = pts[pts.length - 1];
+    h += `<circle class="g-pt${dim}" cx="${u[0].toFixed(1)}" cy="${u[1].toFixed(1)}" r="${x.id === 'pri' ? 4 : 3}" style="--c:${x.col}"/>`;
+    if (x.id === 'pri' || foco || G.series.length <= 4) finales.push({ x: u[0], y: u[1], t: fmm(fin(x)), c: x.col, pri: x.id === 'pri' });
+  });
+  // etiquetas al final de las curvas, sin superponerse
+  finales.sort((p, q) => p.y - q.y).forEach((f, i, arr) => { if (i && f.y - arr[i - 1].y < 14) f.y = arr[i - 1].y + 14; });
+  finales.forEach(f => { h += `<text class="g-fin${f.pri ? ' pri' : ''}" x="${(Math.min(f.x, W - m.r) + 9).toFixed(1)}" y="${(f.y + 4).toFixed(1)}" style="--c:${f.c}">${f.t}</text>`; });
+  // tira inferior: lluvia de cada día (o mes) del promedio
+  const pri = G.series[0], vmax = niceMax(Math.max(.1, ...pri.v)), bwi = Math.max(1.5, Math.min(bw * .56, 22));
+  h += `<line class="base" x1="${m.l}" x2="${W - m.r}" y1="${yTb}" y2="${yTb}"/><text class="g-y" x="${m.l - 8}" y="${yT + 9}" text-anchor="end">${fmm(vmax)}</text><text class="g-tira" x="${W - m.r + 8}" y="${yT + 9}">${G.mensual ? 'por mes' : 'por día'}</text>`;
+  pri.v.forEach((v, i) => { if (v > 0) { const bh = Math.max(1.5, v / vmax * (tira - 4)); h += `<rect class="bar" data-i="${i}" x="${(X(i) - bwi / 2).toFixed(1)}" y="${(yTb - bh).toFixed(1)}" width="${bwi.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" style="--d:${Math.min(i * 10, 360)}ms"/>`; if (v >= .5 && bw >= 18) h += `<text class="g-bv" x="${X(i).toFixed(1)}" y="${(yTb - bh - 4).toFixed(1)}" text-anchor="middle">${fmm(v)}</text>`; } });
+  const paso = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / (chico ? 30 : 42)))));
+  cub.forEach((c, i) => { if (i % paso === 0 || i === n - 1 && n <= 12) h += `<text class="g-x" x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(c.corto)}</text>`; });
+  h += `<line class="g-cruz" x1="0" x2="0" y1="${m.t}" y2="${yTb}" visibility="hidden"/>`;
+  cub.forEach((c, i) => { h += `<rect class="hit" data-i="${i}" x="${(m.l + bw * i).toFixed(1)}" y="${m.t}" width="${bw.toFixed(1)}" height="${yTb - m.t}"/>`; });
+  G.geo = { m, bw, X, Y, y0, yTb };
+  s.innerHTML = h;
+  if (anim) { s.getBoundingClientRect(); requestAnimationFrame(() => s.classList.add('vis')); } else s.classList.add('vis');
+}
+function dibujarDia(s, W, H, chico, anim) {
+  const d = G.datos, n = d.length;
+  if (!n) { s.innerHTML = `<text class="g-vac" x="${W / 2}" y="${H / 2}" text-anchor="middle">No hay pluviómetros en este campo</text>`; return; }
+  const m = { l: chico ? 30 : 38, r: 16, t: 22, b: 30 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const ymax = niceMax(Math.max(1, G.prom || 0, G.cmpV || 0, ...d.map(x => x.v)));
+  const bw = iw / n, w = Math.max(3, Math.min(bw * .5, 40)), y = v => m.t + ih - v / ymax * ih;
+  let h = '<defs><linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc8ff"/><stop offset="1" stop-color="#1b5eab"/></linearGradient></defs>';
+  for (let i = 0; i <= 3; i++) { const v = ymax * i / 3, yy = y(v).toFixed(1); h += `<line class="${i ? 'grid' : 'base'}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text class="g-y" x="${m.l - 8}" y="${+yy + 4}" text-anchor="end">${fmm(v)}</text>`; }
+  const paso = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / (chico ? 40 : 64)))));
   d.forEach((x, i) => {
     const cx = m.l + bw * i + bw / 2, bh = x.v / ymax * ih;
-    if (x.v > 0) h += `<rect class="bar" data-i="${i}" x="${(cx - w / 2).toFixed(1)}" y="${(m.t + ih - bh).toFixed(1)}" width="${w.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" style="--d:${Math.min(i * 14, 420)}ms"/>`;
-    if (x.v > 0 && n <= 16 && w > 18) h += `<text class="g-v" x="${cx.toFixed(1)}" y="${(m.t + ih - bh - 6).toFixed(1)}" text-anchor="middle">${fmm(x.v)}</text>`;
-    if (i % paso === 0) { const lab = barras ? x.corto : (x.corto.length > 12 && chico ? x.corto.slice(0, 10) + '…' : x.corto); h += `<text x="${cx.toFixed(1)}" y="${H - 9}" text-anchor="middle">${esc(lab)}</text>`; }
+    if (x.v > 0) h += `<rect class="bar dia" data-i="${i}" x="${(cx - w / 2).toFixed(1)}" y="${(m.t + ih - bh).toFixed(1)}" width="${w.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" style="--d:${Math.min(i * 16, 420)}ms"/>`;
+    if (x.v > 0 && n <= 16 && w > 16) h += `<text class="g-v" x="${cx.toFixed(1)}" y="${(m.t + ih - bh - 6).toFixed(1)}" text-anchor="middle">${fmm(x.v)}</text>`;
+    if (i % paso === 0) h += `<text class="g-x" x="${cx.toFixed(1)}" y="${H - 9}" text-anchor="middle">${esc(x.corto.length > 12 && chico ? x.corto.slice(0, 10) + '…' : x.corto)}</text>`;
   });
-  if (barras && acc > 0) {
-    const pts = cum.map((v, i) => `${(m.l + bw * i + bw / 2).toFixed(1)},${(m.t + ih - v / cmax * ih).toFixed(1)}`);
-    h += `<polyline class="cum" points="${pts.join(' ')}"/>`;
-    const [lx, ly] = pts[pts.length - 1].split(',');
-    h += `<circle cx="${lx}" cy="${ly}" r="3.5" fill="#ffc94a"/>`;
-  }
-  if (!barras && G.prom > 0) { const yy = y(G.prom).toFixed(1); h += `<line class="prom" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text class="g-c" x="${W - m.r}" y="${+yy - 7}" text-anchor="end">Promedio ponderado ${fmm(G.prom)} mm</text>`; }
+  if (G.prom > 0) { const yy = y(G.prom).toFixed(1); h += `<line class="g-prom" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text class="g-fin pri" x="${W - m.r}" y="${+yy - 7}" text-anchor="end">Promedio ${fmm(G.prom)} mm</text>`; }
+  if (G.cmpV > 0) { const yy = y(G.cmpV).toFixed(1); h += `<line class="g-prom cmp" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/><text class="g-fin cmp" x="${m.l + 4}" y="${+yy - 7}">${esc(G.cmpNom)} ${fmm(G.cmpV)} mm</text>`; }
   d.forEach((x, i) => { h += `<rect class="hit" data-i="${i}" x="${(m.l + bw * i).toFixed(1)}" y="${m.t}" width="${bw.toFixed(1)}" height="${ih}"/>`; });
-  G.cum = cum; G.geo = { m, bw, ih, ymax };
-  s.classList.toggle('quieto', !anim);
-  s.classList.remove('in');
+  G.geo = { m, bw, ih, ymax };
   s.innerHTML = h;
-  if (anim) { s.getBoundingClientRect(); requestAnimationFrame(() => s.classList.add('in')); } else s.classList.add('in');
+  if (anim) { s.getBoundingClientRect(); requestAnimationFrame(() => s.classList.add('vis')); } else s.classList.add('vis');
 }
 function tipGraf(e) {
   const t = e.target.closest && e.target.closest('.hit'), tip = $('#gTip'), s = $('#graf');
   s.querySelectorAll('.bar.hv').forEach(b => b.classList.remove('hv'));
-  if (!t) { tip.hidden = true; return; }
-  const i = +t.dataset.i, x = G.datos[i]; if (!x) return;
+  const cruz = s.querySelector('.g-cruz');
+  if (!t) { tip.hidden = true; if (cruz) cruz.setAttribute('visibility', 'hidden'); s.querySelectorAll('.g-hv').forEach(x => x.remove()); return; }
+  const i = +t.dataset.i, W = s.clientWidth;
   const bar = s.querySelector(`.bar[data-i="${i}"]`); if (bar) bar.classList.add('hv');
-  const { m, bw, ih, ymax } = G.geo;
-  tip.innerHTML = `<b class="num">${fmm(x.v)} mm</b><span>${esc(x.lab)}${G.modo === 'barras' ? ` · acumulado ${fmm(G.cum[i])} mm` : ''}</span>`;
+  if (G.modo === 'dia') {
+    const x = G.datos[i]; if (!x) return; const { m, bw, ih, ymax } = G.geo;
+    tip.innerHTML = `<b class="num">${fmm(x.v)} mm</b><span>${esc(x.lab)}</span>`;
+    tip.hidden = false; const cx = m.l + bw * i + bw / 2, tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(cx, tw / 2 + 4), W - tw / 2 - 4) + 'px'; tip.style.top = (m.t + ih - x.v / ymax * ih - 10) + 'px';
+    return;
+  }
+  const c = G.cub[i]; if (!c) return;
+  const { X, Y, m } = G.geo, cx = X(i);
+  if (cruz) { cruz.setAttribute('x1', cx); cruz.setAttribute('x2', cx); cruz.setAttribute('visibility', 'visible'); }
+  s.querySelectorAll('.g-hv').forEach(x => x.remove());
+  const ns = 'http://www.w3.org/2000/svg';
+  const sers = G.series.filter(x => !(S.gFoco && x.id !== 'pri' && x.id !== S.gFoco && esTodos()));
+  const futuro = i > G.hasta;
+  if (!futuro) sers.forEach(x => { const p = document.createElementNS(ns, 'circle'); p.setAttribute('class', 'g-hv'); p.setAttribute('cx', cx); p.setAttribute('cy', Y(x.cum[i])); p.setAttribute('r', x.id === 'pri' ? 4.5 : 3.5); p.style.setProperty('--c', x.col); s.insertBefore(p, s.querySelector('.hit')); });
+  const pri = G.series[0], pl = G.series.slice(1).sort((p, q) => q.cum[i] - p.cum[i]), MAXT = 6;
+  const fila = (x, v, d) => `<li style="--c:${x.col}"><i></i><span>${esc(x.corto || x.nom)}</span><b class="num">${fmm(v)}</b>${d != null ? `<em class="num">${d > 0 ? '+' + fmm(d) : '·'}</em>` : ''}</li>`;
+  const cmpV = G.comp && G.comp.cum[i] != null ? G.comp.cum[i] : null;
+  tip.innerHTML = `<span class="t-tit">${esc(c.lab)}</span><ul>${futuro ? '<li class="t-mas">Todavía sin registros</li>' : fila(pri, pri.cum[i], pri.v[i]) + pl.slice(0, MAXT).map(x => fila(x, x.cum[i], x.v[i])).join('')}${!futuro && pl.length > MAXT ? `<li class="t-mas">y ${pl.length - MAXT} más</li>` : ''}${cmpV != null ? `<li class="t-cmp"><i></i><span>${esc(G.comp.nom)}</span><b class="num">${fmm(cmpV)}</b></li>` : ''}</ul><span class="t-pie">mm acumulados${G.mensual ? '' : ' al día'} · <em>+ lluvia ${G.mensual ? 'del mes' : 'del día'}</em></span>`;
   tip.hidden = false;
-  const W = s.clientWidth, cx = m.l + bw * i + bw / 2, tw = tip.offsetWidth;
-  tip.style.left = Math.min(Math.max(cx, tw / 2 + 4), W - tw / 2 - 4) + 'px';
-  tip.style.top = (m.t + ih - x.v / ymax * ih - 10) + 'px';
+  const tw = tip.offsetWidth, izq = cx + 16 + tw > W ? cx - 16 - tw / 2 : cx + 16 + tw / 2;
+  tip.style.left = Math.min(Math.max(izq, tw / 2 + 4), W - tw / 2 - 4) + 'px';
+  tip.style.top = (m.t + 8) + 'px';
 }
 function clicGraf(e) {
   const t = e.target.closest && e.target.closest('.hit'); if (!t) return;
-  const x = G.datos[+t.dataset.i]; if (!x) return;
-  if (x.nivel === 'mes') { S.periodo.tipo = 'mes'; S.periodo.ancla = x.a; }
-  else if (x.nivel === 'dia') { S.periodo.tipo = 'dia'; S.periodo.ancla = x.a; }
-  else if (x.nivel === 'pluv') { seleccionar(x.pid); return; }
+  const i = +t.dataset.i;
+  if (G.modo === 'dia') { const x = G.datos[i]; if (x) seleccionar(x.pid); return; }
+  const c = G.cub[i]; if (!c) return;
+  if (c.nivel === 'mes') { S.periodo.tipo = 'mes'; S.periodo.ancla = c.a; }
+  else { S.periodo.tipo = 'dia'; S.periodo.ancla = c.a; }
   $('#gTip').hidden = true; guardarUI(); refrescar();
 }
 
@@ -1545,7 +1653,7 @@ const A = {
     const todos = DB.campos.length > 1 ? op('campo', TODOS, 'Todos los campos', `${fha(DB.campos.reduce((n, c) => n + haLotes(c), 0))} ha`, esTodos()) : '';
     abrirPop(b, `<div class="op-g"><span class="eti">Campos</span>${todos}${lista}</div>${esAdmin() ? `<div class=\"pie-pop\"><button class=\"lnk\" data-act=\"importar\">Importar otro campo (KML o KMZ)</button></div>` : ''}`);
   },
-  campo: b => { S.campoId = b.dataset.v; S.sel = null; S.rankTodos = false; S.serie = 'campo'; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); clima(); },
+  campo: b => { S.campoId = b.dataset.v; S.sel = null; S.rankTodos = false; S.gFoco = null; cerrarPop(); salirHerr(); guardarUI(); refrescar(); ajustar(); clima(); },
   cren: async b => { const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop(); const n = await pedirTexto('Renombrar campo', 'Nombre', c.nombre); if (n) { c.nombre = n; guardar(); refrescar(); } },
   cdel: async b => {
     const c = DB.campos.find(x => x.id === b.dataset.v); cerrarPop();
@@ -1597,7 +1705,9 @@ const A = {
     if (!await confirmar('Eliminar registro', `Se elimina el registro de ${fmm(r.mm)} mm del ${txFecha(r.fecha)}.`)) return;
     DB.registros = DB.registros.filter(x => x.id !== r.id); DB.borrados.push(r.id); regVer++; guardar(); refrescar();
   },
-  verserie: b => { S.serie = b.dataset.v; renderEstad(); $('#estad').scrollIntoView({ behavior: 'smooth' }); },
+  verserie: b => { S.gFoco = b.dataset.v; renderEstad(); $('#estad').scrollIntoView({ behavior: 'smooth' }); },
+  gcmp: b => { S.cmp = b.dataset.v; guardarUI(); renderEstad(); },
+  gfoco: b => { S.gFoco = S.gFoco === b.dataset.v || b.dataset.v === 'pri' ? null : b.dataset.v; renderEstad(false); },
   rkp: b => seleccionar(b.dataset.v),
   pronostico: () => { S.verPron = !S.verPron; $('#clima').classList.toggle('ver-pron', S.verPron); pintarClima(); },
   rkmas: () => { S.rankTodos = !S.rankTodos; refrescar(); },
@@ -2096,6 +2206,7 @@ async function iniciar() {
   if (['dia', 'semana', 'mes', 'anio'].includes(ui.tipo)) S.periodo.tipo = ui.tipo;
   if (ui.uiv >= 5 && ['isoyetas', 'radio', 'sectores', 'lotes', 'contorno'].includes(ui.capa)) S.capa = ui.capa;
   if (['none', 'goes', 'imerg'].includes(ui.sat)) S.sat = ui.sat;
+  if (['prev', 'anio', 'no'].includes(ui.cmp)) S.cmp = ui.cmp;
   if (ui.clima && (ui.clima === 'gps' || DB.campos.some(c => c.id === ui.clima))) S.climaFuente = ui.clima;
   $('#verBtn span').textContent = 'v' + VERSION; $('#refBtn').dataset.tip = `Actualizar página · v${VERSION}`; $('#pieVer').textContent = 'Pluvia v' + VERSION;
   refrescar(); ajustar(); capaSatelite(); clima();

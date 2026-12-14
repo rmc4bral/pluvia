@@ -509,10 +509,9 @@ function aplicarCapa() {
   pintarEtiquetas(); pintarEstaciones();
 }
 
-/* ---------- satélite: infrarrojo GOES-East (NASA GIBS) realzado como el del SMN ----------
-   Se busca la última imagen publicada (llegan con 30 a 60 min de demora) y se arma una secuencia de 2 h.
+/* ---------- satélite: infrarrojo GOES-East realzado como el del SMN ----------
+   El servidor entrega la última imagen publicada de la región y una cada 20 min, 2 h hacia atrás.
    Las nubes frías (topes de tormenta) se pintan con la escala realzada: celeste, verde, amarillo, rojo y negro. */
-const GIBS = t => `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png`;
 // temperatura de brillo (°C) → color; arriba de -30 °C queda en grises
 const ESC_IR = [[-90, [255, 255, 255]], [-82, [120, 120, 120]], [-78, [10, 10, 10]], [-72, [110, 0, 0]], [-66, [215, 20, 10]], [-60, [255, 120, 0]], [-55, [255, 225, 0]], [-49, [130, 230, 40]], [-44, [0, 175, 60]], [-40, [0, 60, 200]], [-35, [40, 150, 240]], [-30, [120, 215, 255]]];
 const LUT_IR = (() => {
@@ -527,14 +526,15 @@ const LUT_IR = (() => {
   }
   return lut;
 })();
-const SatCapa = L.GridLayer.extend({
-  createTile(co, hecho) {
-    const c = document.createElement('canvas'); c.width = c.height = 256;
-    const img = new Image(); img.crossOrigin = 'anonymous';
+/* cada cuadro llega del servidor (mismo sitio) y se realza acá con la escala del infrarrojo */
+function realzar(url) {
+  return new Promise(ok => {
+    const img = new Image();
     img.onload = () => {
-      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, 256, 256);
+      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
       try {
-        const d = x.getImageData(0, 0, 256, 256), p = d.data;
+        const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
         for (let i = 0; i < p.length; i += 4) {
           if (!p[i + 3]) continue;
           const r = p[i], g = p[i + 1], b = p[i + 2];
@@ -543,54 +543,47 @@ const SatCapa = L.GridLayer.extend({
           p[i] = LUT_IR[k]; p[i + 1] = LUT_IR[k + 1]; p[i + 2] = LUT_IR[k + 2]; p[i + 3] = LUT_IR[k + 3];
         }
         x.putImageData(d, 0, 0);
-      } catch (e) { /* sin permiso para leer la imagen: se muestra tal cual */ }
-      hecho(null, c);
+      } catch (e) { /* se muestra tal cual */ }
+      c.toBlob(b => ok(b ? { url: URL.createObjectURL(b), canvas: c } : null), 'image/png');
     };
-    img.onerror = () => hecho(null, c);
-    img.src = L.Util.template(this.options.url, co);
-    return c;
-  }
-});
-let satCuadros = [], satTimer = null, satI = 0, satPedido = 0, satHora = null;
-/* prueba una imagen sobre Argentina para saber si esa hora ya está publicada */
-function satExiste(t) {
-  return new Promise(ok => {
-    const img = new Image(); img.crossOrigin = 'anonymous';
-    const fin = v => { clearTimeout(to); ok(v); }, to = setTimeout(() => fin(false), 6000);
-    img.onload = () => { try { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'); x.drawImage(img, 0, 0, 32, 32); const d = x.getImageData(0, 0, 32, 32).data; let n = 0, s = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { n++; s += d[i]; } fin(n > 200 && s > 0); } catch (e) { fin(img.naturalWidth > 0); } };
-    img.onerror = () => fin(false);
-    img.src = GIBS(t).replace('{z}', 3).replace('{y}', 4).replace('{x}', 2);
+    img.onerror = () => ok(null);
+    img.src = url;
   });
 }
-async function ultimaSat() {
-  if (satHora && Date.now() - satHora.visto < 10 * 60e3) return satHora.t;
-  const base = new Date(Date.now() - 20 * 60e3); base.setUTCMinutes(Math.floor(base.getUTCMinutes() / 10) * 10, 0, 0);
-  for (let k = 0; k < 18; k++) { const t = new Date(base.getTime() - k * 10 * 60e3); if (await satExiste(t)) { satHora = { t, visto: Date.now() }; return t; } }
-  return null;
-}
+let satCuadros = [], satTimer = null, satI = 0, satPedido = 0, SAT = null;
+const SAT_LISTO = new Map();   // imágenes ya realzadas, por hora: no se procesan dos veces
 async function satelite(on) {
   const yo = ++satPedido;
   clearInterval(satTimer); satTimer = null;
   satCuadros.forEach(c => map.removeLayer(c.capa)); satCuadros = [];
   if (mascara) mascara.setStyle({ fillOpacity: on ? .18 : .6 });
   if (!on) return;
-  const el = $('#leyenda b'); if (el) el.innerHTML = 'Satélite · buscando la última imagen…';
-  const fin = await ultimaSat();
+  const ley = t => { const el = $('#leyenda b'); if (el) el.textContent = t; };
+  ley('Satélite · cargando la última imagen…');
+  try { SAT = await (await fetch('api.php?accion=satLista', { cache: 'no-store' })).json(); } catch (e) { SAT = null; }
   if (yo !== satPedido) return;
-  if (!fin) { if ($('#leyenda b')) $('#leyenda b').textContent = 'Satélite no disponible en este momento'; return; }
-  for (let k = 6; k >= 0; k--) {
-    const t = new Date(fin.getTime() - k * 20 * 60e3);
-    const capa = new SatCapa({ url: GIBS(t), pane: 'sat', maxNativeZoom: 7, opacity: k ? 0 : .88, className: 'sat-cuadro' }).addTo(map);
-    satCuadros.push({ capa, t });
+  if (!SAT || !SAT.cuadros || !SAT.cuadros.length) { ley('Satélite no disponible en este momento'); return; }
+  for (const [t, r] of SAT_LISTO) if (!SAT.cuadros.includes(t)) { URL.revokeObjectURL(r.url); SAT_LISTO.delete(t); }
+  const lim = L.latLngBounds([SAT.lat[0], SAT.lng[0]], [SAT.lat[1], SAT.lng[1]]);
+  // primero la última imagen, después el resto de la secuencia
+  for (const t of SAT.cuadros.slice().reverse()) {
+    let r = SAT_LISTO.get(t);
+    if (!r) { r = await realzar(`api.php?accion=satImagen&t=${t}`); if (r) SAT_LISTO.set(t, r); }
+    if (yo !== satPedido) return;
+    if (!r) continue;
+    const capa = L.imageOverlay(r.url, lim, { pane: 'sat', opacity: satCuadros.length ? 0 : .9, className: 'sat-cuadro', interactive: false }).addTo(map);
+    satCuadros.unshift({ capa, t: new Date(t), url: r.url, canvas: r.canvas, lim });
+    if (satCuadros.length === 1) { satI = 0; marcaSat(); }
   }
-  satI = satCuadros.length - 1; marcaSat();
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!satCuadros.length) { ley('Satélite no disponible en este momento'); return; }
+  satI = satCuadros.length - 1; satCuadros.forEach((c, k) => c.capa.setOpacity(k === satI ? .9 : 0)); marcaSat();
+  if (satCuadros.length < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   let pausa = 0;
   satTimer = setInterval(() => {
     if (satI === satCuadros.length - 1 && pausa++ < 2) return;   // la última imagen queda un poco más
     pausa = 0;
     satCuadros[satI].capa.setOpacity(0);
-    satI = (satI + 1) % satCuadros.length; satCuadros[satI].capa.setOpacity(.88); marcaSat();
+    satI = (satI + 1) % satCuadros.length; satCuadros[satI].capa.setOpacity(.9); marcaSat();
   }, 650);
 }
 function marcaSat() {
@@ -701,7 +694,7 @@ function leerUrl() {
   else if (['norte', 'centro', 'sur'].includes(q.get('region'))) S.sel = { tipo: 'region', id: q.get('region') };
 }
 
-/* ---------- compartir: imagen con marca de agua de Pluvia ---------- */
+/* ---------- compartir: imagen para redes con la alerta, el mapa y los datos de la zona ---------- */
 const LOGO_D = 'M95 365V278.75A35 35 0 0 1 151 250.75L230 310A100 100 0 1 0 290 130H95';
 function logo(ctx, x, y, s, col) {
   ctx.save(); ctx.translate(x, y); ctx.scale(s / 395, s / 395); ctx.translate(-45, -33);
@@ -709,26 +702,60 @@ function logo(ctx, x, y, s, col) {
   ctx.stroke(new Path2D(LOGO_D)); ctx.beginPath(); ctx.arc(95, 130, 35, 0, Math.PI * 2); ctx.fill(); ctx.fill(new Path2D('M366 366H424V304Z'));
   ctx.restore();
 }
+const RUMBOS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSO', 'SO', 'OSO', 'O', 'ONO', 'NO', 'NNO'];
+const rumbo = g => RUMBOS[Math.round(((g || 0) % 360) / 22.5) % 16];
+/* dibuja un ícono del sprite (viewBox 24) en el lienzo */
+function icono(ctx, id, x, y, s, col) {
+  const sym = document.getElementById(id); if (!sym) return;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s / 24, s / 24); ctx.fillStyle = col;
+  sym.querySelectorAll('path').forEach(p => ctx.fill(new Path2D(p.getAttribute('d'))));
+  sym.querySelectorAll('rect').forEach(r => { ctx.beginPath(); ctx.roundRect(+r.getAttribute('x'), +r.getAttribute('y'), +r.getAttribute('width'), +r.getAttribute('height'), +(r.getAttribute('rx') || 0)); ctx.fill(); });
+  sym.querySelectorAll('circle').forEach(c => { ctx.beginPath(); ctx.arc(+c.getAttribute('cx'), +c.getAttribute('cy'), +c.getAttribute('r'), 0, 7); ctx.fill(); });
+  ctx.restore();
+}
+/* datos de la imagen: coherentes con la capa elegida y con la zona */
+function datosImagen() {
+  const ps = (S.sel.yo || S.sel.tipo === 'prov' && !puntosSel().length ? [puntoRef()] : puntosSel()).filter(Boolean);
+  const xs = ps.map(prox24).filter(Boolean), max = (a, d = 0) => a.length ? Math.max(...a) : d, prom = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0;
+  const tot = max(xs.map(x => x.tot)), prob = max(xs.flatMap(x => x.r.map(y => y.pr))), raf = max(xs.map(x => x.pico.raf));
+  const ini = r => xs.map(x => x.r.find(r)).filter(Boolean).sort((a, b) => a.h - b.h)[0];
+  const torm = xs.map(x => x.torm).filter(Boolean)[0], gran = ini(y => y.wc === 96 || y.wc === 99);
+  const cuando = y => y ? (y === xs[0]?.r[0] ? 'Ahora' : `${hh(y.h)}`) : 'No';
+  const p = puntoRef() || {};
+  const D = {
+    lluvia: ['Lluvia 24 h', n1(tot), 'mm'], prob: ['Prob. de lluvia', n0(prob), '%'], torm: ['Tormentas', torm ? cuando(torm) : 'No', ''],
+    raf: ['Ráfagas máx.', n0(raf), 'km/h'], vel: ['Viento medio', n0(prom(ps.map(q => q.v))), 'km/h'], dir: ['Dirección', rumbo(p.dir), ''],
+    tmax: ['Máxima', n0(max(xs.map(x => x.tmax.t), p.t)), '°'], tmin: ['Mínima', n0(Math.min(...xs.flatMap(x => x.r.map(y => y.t)), p.t ?? 99)), '°'],
+    st: ['Sensación', n0(p.st), '°'], hum: ['Humedad', n0(prom(ps.map(q => q.h))), '%'], temp: ['Temperatura', n0(p.t), '°'], gran: ['Granizo', gran ? cuando(gran) : 'No', '']
+  };
+  const orden = { lluvia: ['lluvia', 'prob', 'torm', 'raf'], viento: ['raf', 'vel', 'dir', 'prob'], temp: ['tmax', 'tmin', 'st', 'prob'], hum: ['hum', 'temp', 'prob', 'lluvia'], granizo: ['gran', 'torm', 'prob', 'raf'], sat: ['lluvia', 'prob', 'torm', 'raf'] }[S.capa] || ['lluvia', 'prob', 'torm', 'raf'];
+  return orden.map(k => D[k]);
+}
 async function compartir() {
   if (!PROV) return;
   const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d');
   await document.fonts.ready;
   const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#111a24'); g.addColorStop(1, '#07090c'); x.fillStyle = g; x.fillRect(0, 0, W, H);
-  // proyección del recuadro del mapa
+  const cp = capaDe(S.capa), als = alertasSel().slice().sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0));
+  const aviso = als[0] || avisosPronostico(S.sel.yo ? [puntoRef()].filter(Boolean) : puntosSel()).sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0))[0];
+  // ---- mapa: ocupa casi todo el alto disponible
   const fs = (S.sel.tipo === 'pais' ? PROV.features : provsSel().map(provPor)).filter(Boolean);
   const bb = turf.bbox({ type: 'FeatureCollection', features: fs });
-  const box = { x: 60, y: 250, w: 960, h: 720 };
+  const box = { x: 40, y: 196, w: 1000, h: 860 };
   const my = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
-  const sx = box.w / ((bb[2] - bb[0]) * Math.PI / 180), sy = box.h / (my(bb[3]) - my(bb[1])), esc0 = Math.min(sx, sy) * .92;
+  const sx = box.w / ((bb[2] - bb[0]) * Math.PI / 180), sy = box.h / (my(bb[3]) - my(bb[1])), esc0 = Math.min(sx, sy) * .95;
   const cx = (bb[0] + bb[2]) / 2, cy = (my(bb[1]) + my(bb[3])) / 2;
   const P = (lng, lat) => [box.x + box.w / 2 + (lng - cx) * Math.PI / 180 * esc0, box.y + box.h / 2 - (my(lat) - cy) * esc0];
   const inv = (px, py) => [cx + (px - box.x - box.w / 2) / esc0 * 180 / Math.PI, (Math.atan(Math.exp(cy - (py - box.y - box.h / 2) / esc0)) - Math.PI / 4) * 360 / Math.PI];
   const camino = feats => { x.beginPath(); feats.forEach(f => anillos(f).forEach(r => r.forEach((q, i) => { const [a, b] = P(q[0], q[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); }))); };
-  x.save(); x.beginPath(); x.rect(box.x, box.y, box.w, box.h); x.clip();
-  camino(PROV.features); x.fillStyle = '#18222d'; x.fill();
-  // capa de clima interpolada
-  const cp = capaDe(S.capa);
+  x.save(); x.beginPath(); x.roundRect(box.x, box.y, box.w, box.h, 14); x.clip();
+  const sat = S.capa === 'sat' && satCuadros.length ? satCuadros[satCuadros.length - 1] : null;
+  if (sat) {
+    x.fillStyle = '#0d1117'; x.fillRect(box.x, box.y, box.w, box.h);
+    const [x0, y0] = P(SAT.lng[0], SAT.lat[1]), [x1, y1] = P(SAT.lng[1], SAT.lat[0]);
+    x.drawImage(sat.canvas, x0, y0, x1 - x0, y1 - y0);
+  } else { camino(PROV.features); x.fillStyle = '#18222d'; x.fill(); }
   if (cp.esc) {
     const paso = 8, w = Math.ceil(box.w / paso), h = Math.ceil(box.h / paso), off = document.createElement('canvas'); off.width = w; off.height = h;
     const oc = off.getContext('2d'), img = oc.createImageData(w, h);
@@ -736,41 +763,55 @@ async function compartir() {
     oc.putImageData(img, 0, 0);
     x.save(); camino(PROV.features); x.clip(); x.imageSmoothingEnabled = true; x.drawImage(off, box.x, box.y, w * paso, h * paso); x.restore();
   }
-  // alertas
-  const als = alertasSel();
   als.forEach(a => a.areas.forEach(ar => ar.polis.forEach(pg => { x.beginPath(); pg.forEach((q, i) => { const [a2, b2] = P(q[1], q[0]); i ? x.lineTo(a2, b2) : x.moveTo(a2, b2); }); x.closePath(); x.fillStyle = (COL_AL[a.nivel] || '#4cb4ff') + '33'; x.fill(); x.lineWidth = 2.5; x.strokeStyle = COL_AL[a.nivel] || '#4cb4ff'; x.stroke(); })));
-  // límites
-  camino(PROV.features); x.lineWidth = 1.2; x.strokeStyle = 'rgba(255,255,255,.28)'; x.stroke();
+  camino(PROV.features); x.lineWidth = 1.2; x.strokeStyle = sat ? 'rgba(255,255,255,.55)' : 'rgba(255,255,255,.28)'; x.stroke();
   if (S.sel.tipo !== 'pais') { camino(fs); x.lineWidth = 3.5; x.strokeStyle = '#4cb4ff'; x.stroke(); }
   if (S.yo && S.sel.yo) { const [a2, b2] = P(S.yo.lng, S.yo.lat); x.beginPath(); x.arc(a2, b2, 11, 0, 7); x.fillStyle = '#4cb4ff'; x.fill(); x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); }
-  // marca de agua sobre el mapa
-  x.globalAlpha = .1; logo(x, box.x + box.w - 300, box.y + box.h - 300, 280, '#ffffff'); x.globalAlpha = 1;
   x.restore();
-  // textos
-  const p = puntoRef(), top = als.slice().sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0))[0];
-  logo(x, 60, 58, 64, '#4cb4ff');
-  x.fillStyle = '#eef2f6'; x.font = '600 40px Outfit, sans-serif'; x.textBaseline = 'middle'; x.fillText('Pluvia', 140, 92);
-  const ahora = new Date(); x.textAlign = 'right'; x.fillStyle = '#94a0ad'; x.font = '400 26px Outfit, sans-serif';
-  x.fillText(`${ahora.getDate()} ${MES[ahora.getMonth()]} ${ahora.getFullYear()} · ${String(ahora.getHours()).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`, W - 60, 92);
-  x.textAlign = 'left';
-  const titulo = top ? `Alerta ${top.nivel} por ${String(top.evento || 'clima').toLowerCase()}` : `${cp.nom} · ${nombreSel()}`;
-  x.fillStyle = top ? (COL_AL[top.nivel] || '#eef2f6') : '#eef2f6'; x.font = '500 50px Outfit, sans-serif'; x.fillText(titulo.slice(0, 40), 60, 172);
-  x.fillStyle = '#94a0ad'; x.font = '400 28px Outfit, sans-serif'; x.fillText(`${nombreSel()}${S.sel.yo && S.yoProv ? ' · ' + provPor(S.yoProv).properties.nombre : ''} · ${cp.tit}${S.t ? ' · ' + etiquetaHora(S.t).a : ''}`, 60, 218);
-  if (p) {
-    const dat = [[`${n0(p.t)}°`, wx(p.wc)[0]], [`${n1(p.d[0]?.[1])} mm`, 'lluvia hoy'], [`${n0(p.d[0]?.[5] || p.r)} km/h`, 'ráfagas'], [`${n0(p.h)}%`, 'humedad']];
-    dat.forEach(([v, e], i) => { const xx = 60 + i * 245; x.fillStyle = '#eef2f6'; x.font = '300 58px Outfit, sans-serif'; x.fillText(v, xx, 1052); x.fillStyle = '#94a0ad'; x.font = '400 24px Outfit, sans-serif'; x.fillText(e, xx, 1100); });
+  // ---- encabezado: la alerta, con su ícono según el nivel
+  x.textBaseline = 'alphabetic'; x.textAlign = 'left';
+  const ahora = new Date(), hora = S.t ? ' · ' + etiquetaHora(S.t).a : '';
+  let titulo, sub, colT;
+  if (aviso) {
+    colT = COL_AL[aviso.nivel] || '#eef2f6';
+    x.fillStyle = colT;
+    x.save(); x.translate(58, 56); x.beginPath(); x.moveTo(38, 4); x.lineTo(76, 70); x.lineTo(0, 70); x.closePath(); x.lineJoin = 'round'; x.lineWidth = 8; x.strokeStyle = colT; x.stroke(); x.fill(); x.restore();
+    x.fillStyle = '#10151c'; x.font = '700 44px Outfit, sans-serif'; x.textAlign = 'center'; x.fillText('!', 96, 118); x.textAlign = 'left';
+    const ev = cap(String(aviso.evento || 'clima').toLowerCase());
+    const fem = { amarillo: 'amarilla', naranja: 'naranja', rojo: 'roja' }, masc = { amarillo: 'amarillo', naranja: 'naranja', rojo: 'rojo' };
+    titulo = aviso.fuente === 'pronostico' ? `Aviso ${masc[aviso.nivel] || ''} · ${ev}` : aviso.fuente === 'obs' ? `Observado · ${ev}` : `Alerta ${fem[aviso.nivel] || ''} · ${ev}`;
+    titulo = titulo.replace(/\s+·/, ' ·');
+    sub = `${nombreSel()}${aviso.fuente === 'pronostico' ? ' · ' + aviso.txt : aviso.hasta ? ' · hasta ' + fH(aviso.hasta) : ''}${aviso.fuente === 'pronostico' || aviso.fuente === 'obs' ? '' : ' · SMN'}`;
+  } else {
+    colT = '#eef2f6'; icono(x, cp.ico, 60, 62, 64, '#4cb4ff');
+    titulo = `${cp.nom} · ${nombreSel()}`; sub = `${cp.tit}${hora} · sin alertas vigentes`;
   }
-  x.fillStyle = 'rgba(255,255,255,.1)'; x.fillRect(60, 1170, W - 120, 1.5);
-  logo(x, 60, 1208, 46, '#4cb4ff');
-  x.fillStyle = '#eef2f6'; x.font = '500 30px Outfit, sans-serif'; x.fillText('pluvia.acopia.app', 122, 1233);
-  x.fillStyle = '#66717e'; x.font = '400 22px Outfit, sans-serif'; x.textAlign = 'right'; x.fillText('Alertas: SMN · Pronóstico: Open-Meteo', W - 60, 1233); x.textAlign = 'left';
+  const ajustar = (t, max, f) => { x.font = f; while (x.measureText(t).width > max && t.length > 4) t = t.slice(0, -2).trimEnd() + '…'; return t; };
+  x.fillStyle = colT; x.fillText(ajustar(titulo, W - 212, '600 50px Outfit, sans-serif'), 152, 104);
+  x.fillStyle = '#94a0ad'; x.fillText(ajustar(`${sub}${aviso ? hora : ''}`, W - 212, '400 27px Outfit, sans-serif'), 152, 148);
+  // ---- datos: cuatro columnas iguales, coherentes con la capa
+  const cols = datosImagen(), cw = (W - 120) / 4, y0 = 1094;
+  cols.forEach(([et, v, u], i) => {
+    const xx = 60 + i * cw + (i ? 24 : 0);
+    if (i) { x.fillStyle = 'rgba(255,255,255,.1)'; x.fillRect(60 + i * cw, y0 + 4, 1.5, 104); }
+    x.fillStyle = '#7d8996'; x.font = '500 21px Outfit, sans-serif'; x.fillText(et.toUpperCase(), xx, y0 + 26);
+    x.fillStyle = '#eef2f6'; x.font = '300 56px Outfit, sans-serif'; x.fillText(v, xx, y0 + 92);
+    if (u) { const w = x.measureText(v).width; x.fillStyle = '#94a0ad'; x.font = '400 26px Outfit, sans-serif'; x.fillText(u, xx + w + 6, y0 + 92); }
+  });
+  // ---- pie: marca y fecha en gris, sin quitar protagonismo
+  x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(60, 1244, W - 120, 1.5);
+  logo(x, 60, 1272, 34, '#66717e');
+  x.fillStyle = '#7d8996'; x.font = '500 26px Outfit, sans-serif'; x.textBaseline = 'middle'; x.fillText('Pluvia', 104, 1290);
+  x.textAlign = 'right'; x.font = '400 23px Outfit, sans-serif';
+  x.fillText(`${ahora.getDate()} ${MES[ahora.getMonth()]} ${ahora.getFullYear()} · ${String(ahora.getHours()).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`, W - 60, 1290);
+  x.textAlign = 'left'; x.textBaseline = 'alphabetic';
   const blob = await new Promise(r => c.toBlob(r, 'image/png'));
   const nom = `pluvia-${(S.sel.tipo === 'prov' ? S.sel.id : S.sel.id || 'argentina')}-${ahora.toISOString().slice(0, 10)}.png`;
   const file = new File([blob], nom, { type: 'image/png' });
   const url = `https://pluvia.acopia.app/${location.search}`;
   // celular: menú del sistema para compartir (WhatsApp, redes, guardar la imagen); escritorio: descarga directa
   const movil = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0);
-  window.__ultimaImagen = { w: W, h: H, tam: blob.size, titulo, movil };
+  window.__ultimaImagen = { w: W, h: H, tam: blob.size, titulo, movil, datos: datosImagen(), sat: !!(S.capa === 'sat' && satCuadros.length) };
   if (movil && navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: titulo, text: `${titulo} · ${nombreSel()} · Mirá el mapa en vivo: ${url}` }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
@@ -829,7 +870,7 @@ async function iniciar() {
   await refrescar();
   ubicar(false);
   setInterval(refrescar, 15 * 60e3);
-  window.__inicio = { anim: () => capaAnim, sat: () => satCuadros.map(c => c.t.toISOString()), S, elegir, irHora, OBS: () => OBS, verificacion, prox: () => prox24(puntoRef()), CONF: () => CONF, compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
+  window.__inicio = { anim: () => capaAnim, sat: () => satCuadros.map(c => c.t.toISOString()), satLienzo: () => satCuadros.length ? satCuadros[satCuadros.length - 1].canvas : null, S, elegir, irHora, OBS: () => OBS, verificacion, prox: () => prox24(puntoRef()), CONF: () => CONF, compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
 }
 iniciar();
 })();

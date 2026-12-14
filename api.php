@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.51 · rodma.dev
+ * Pluvia v1.52 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.51 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.52 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -358,6 +358,107 @@ function observaciones(): array {
     });
 }
 if ($accion === 'observaciones' && $metodo === 'GET') publico_salir(observaciones() + ['estaciones' => []], 300);
+
+/* ---------- satélite infrarrojo (canal 13 de GOES-East) para la página de inicio ----------
+   El servidor arma la imagen de toda la región (Argentina y vecinos) en la proyección del mapa y la guarda:
+   el navegador la pide al mismo sitio, así no depende de permisos de otros dominios.
+   Fuente 1: NOAA NESDIS (servicio de imágenes de las últimas 24 h). Fuente 2: NASA GIBS (WMS). */
+const SAT_DIR = CARPETA . '/publico/sat';
+const SAT_LNG = [-80, -44];
+const SAT_LAT = [-58, -15];
+const SAT_ANCHO = 900;
+function merc_x(float $lng): float { return $lng * 20037508.34 / 180; }
+function merc_y(float $lat): float { return log(tan((90 + $lat) * M_PI / 360)) * 20037508.34 / M_PI; }
+function sat_bbox(): array { return [merc_x(SAT_LNG[0]), merc_y(SAT_LAT[0]), merc_x(SAT_LNG[1]), merc_y(SAT_LAT[1])]; }
+function sat_alto(): int { $b = sat_bbox(); return (int)round(SAT_ANCHO * ($b[3] - $b[1]) / ($b[2] - $b[0])); }
+function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satellitemaps.nesdis.noaa.gov/arcgis/rest/services/ABI13_Last_24hr/ImageServer'; }
+function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
+/* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
+function pedir(string $url, int $espera = 20): array {
+    $ua = 'Pluvia/1.52 (clima; +https://pluvia.acopia.app)';
+    if (function_exists('curl_init')) {
+        $c = curl_init($url);
+        curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
+        $b = curl_exec($c); $cod = (int)curl_getinfo($c, CURLINFO_RESPONSE_CODE); $tipo = (string)curl_getinfo($c, CURLINFO_CONTENT_TYPE); $err = curl_error($c); curl_close($c);
+        return ['cod' => $cod, 'tipo' => $tipo, 'cuerpo' => $b === false ? '' : (string)$b, 'error' => $err];
+    }
+    $ctx = stream_context_create(['http' => ['timeout' => $espera, 'user_agent' => $ua, 'ignore_errors' => true]]);
+    $b = @file_get_contents($url, false, $ctx, 0, 8000000);
+    $cod = 0; $tipo = '';
+    foreach ($http_response_header ?? [] as $h) { if (preg_match('#^HTTP/\S+\s(\d{3})#', $h, $m)) $cod = (int)$m[1]; if (stripos($h, 'content-type:') === 0) $tipo = trim(substr($h, 13)); }
+    return ['cod' => $cod, 'tipo' => $tipo, 'cuerpo' => $b === false ? '' : $b, 'error' => $b === false ? 'sin respuesta' : ''];
+}
+function es_imagen(array $r): bool { return $r['cod'] === 200 && stripos($r['tipo'], 'image/') === 0 && strlen($r['cuerpo']) > 15000; }
+function noaa_img(int $ms): string {
+    $b = sat_bbox();
+    return url_noaa() . '/exportImage?' . http_build_query(['bbox' => implode(',', array_map(fn($v) => round($v), $b)), 'bboxSR' => 102100, 'imageSR' => 102100,
+        'size' => SAT_ANCHO . ',' . sat_alto(), 'time' => $ms, 'format' => 'png', 'interpolation' => 'RSP_BilinearInterpolation', 'f' => 'image']);
+}
+function gibs_img(int $ms): string {
+    $b = sat_bbox();
+    return url_gibs_wms() . '?' . http_build_query(['SERVICE' => 'WMS', 'REQUEST' => 'GetMap', 'VERSION' => '1.3.0', 'LAYERS' => 'GOES-East_ABI_Band13_Clean_Infrared', 'STYLES' => '',
+        'CRS' => 'EPSG:3857', 'BBOX' => implode(',', array_map(fn($v) => round($v), $b)), 'WIDTH' => SAT_ANCHO, 'HEIGHT' => sat_alto(), 'FORMAT' => 'image/png', 'TRANSPARENT' => 'TRUE',
+        'TIME' => gmdate('Y-m-d\TH:i:s\Z', intdiv($ms, 1000))]);
+}
+/* guarda una imagen en la carpeta del satélite y borra las de más de 6 horas */
+function sat_guardar(string $f, string $img): void {
+    if (!is_dir(SAT_DIR)) @mkdir(SAT_DIR, 0750, true);
+    file_put_contents($f, $img, LOCK_EX);
+    foreach (glob(SAT_DIR . '/*.png') ?: [] as $x) if (filemtime($x) < time() - 6 * 3600) @unlink($x);
+}
+/* lista de imágenes disponibles: la última y una cada 20 min hacia atrás, 2 horas */
+function sat_lista(): array {
+    return cache_pub('sat-lista', 300, function () {
+        $diez = 600000; $diag = []; $t0 = microtime(true); @set_time_limit(60);
+        $resta = fn() => (int)max(3, 40 - (microtime(true) - $t0));
+        // NOAA: la última hora publicada sale de la información del servicio
+        $r = pedir(url_noaa() . '?f=json', 15);
+        $j = $r['cod'] === 200 ? json_decode($r['cuerpo'], true) : null;
+        $fin = is_array($j) ? (int)($j['timeInfo']['timeExtent'][1] ?? 0) : 0;
+        $diag[] = 'noaa info: ' . $r['cod'] . ($fin ? ' fin ' . gmdate('H:i', intdiv($fin, 1000)) : '') . ($r['error'] ? ' ' . $r['error'] : '');
+        if ($fin > (time() - 6 * 3600) * 1000) {
+            $fin = intdiv($fin, $diez) * $diez;
+            $img = pedir(noaa_img($fin), min(15, $resta()));
+            $diag[] = 'noaa imagen: ' . $img['cod'] . ' ' . $img['tipo'] . ' ' . strlen($img['cuerpo']);
+            if (es_imagen($img)) {
+                sat_guardar(SAT_DIR . "/noaa-$fin.png", $img['cuerpo']);
+                return ['fuente' => 'noaa', 'cuadros' => array_map(fn($k) => $fin - $k * 2 * $diez, range(6, 0)), 'diag' => $diag];
+            }
+        }
+        // NASA GIBS: se busca la última hora publicada, de a 10 min
+        $base = intdiv((time() - 20 * 60) * 1000, $diez) * $diez;
+        for ($k = 0; $k < 12 && microtime(true) - $t0 < 36; $k++) {
+            $t = $base - $k * $diez;
+            $img = pedir(gibs_img($t), min(8, $resta()));
+            if ($k < 3 || es_imagen($img)) $diag[] = 'gibs ' . gmdate('H:i', intdiv($t, 1000)) . ': ' . $img['cod'] . ' ' . $img['tipo'] . ' ' . strlen($img['cuerpo']);
+            if (es_imagen($img)) {
+                sat_guardar(SAT_DIR . "/gibs-$t.png", $img['cuerpo']);
+                return ['fuente' => 'gibs', 'cuadros' => array_map(fn($k) => $t - $k * 2 * $diez, range(6, 0)), 'diag' => $diag];
+            }
+        }
+        return ['fuente' => null, 'cuadros' => [], 'diag' => $diag, 'hora' => date('c')];
+    });
+}
+if ($accion === 'satLista' && $metodo === 'GET') {
+    $l = sat_lista(); $b = sat_bbox();
+    publico_salir(['fuente' => $l['fuente'] ?? null, 'cuadros' => $l['cuadros'] ?? [], 'lng' => SAT_LNG, 'lat' => SAT_LAT, 'diag' => $l['diag'] ?? []], 240);
+}
+if ($accion === 'satImagen' && $metodo === 'GET') {
+    $l = sat_lista(); $t = (int)($_GET['t'] ?? 0);
+    if (!in_array($t, $l['cuadros'] ?? [], true) || empty($l['fuente'])) salir(404, ['error' => 'Imagen no disponible']);
+    $f = SAT_DIR . '/' . $l['fuente'] . "-$t.png";
+    if (!file_exists($f)) {
+        $fp = fopen($f . '.lock', 'c'); if ($fp) flock($fp, LOCK_EX);
+        clearstatcache(true, $f);
+        if (!file_exists($f)) { $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t) : gibs_img($t)); if (es_imagen($img)) sat_guardar($f, $img['cuerpo']); }
+        if ($fp) { flock($fp, LOCK_UN); fclose($fp); @unlink($f . '.lock'); }
+    }
+    if (!file_exists($f)) salir(502, ['error' => 'La fuente no entregó la imagen']);
+    header('Content-Type: image/png');
+    header('Cache-Control: public, max-age=86400, immutable');
+    header('Content-Length: ' . filesize($f));
+    readfile($f); exit;
+}
 
 function url_meteo(): string { return getenv('PLUVIA_OPENMETEO') ?: 'https://api.open-meteo.com/v1/forecast'; }
 if ($accion === 'climaPais' && $metodo === 'GET') {

@@ -487,16 +487,46 @@ function alertasSel() {
   return ALERTAS.filter(a => [...(a.provs || [])].some(id => ids.has(id)));
 }
 const fH = t => { const d = new Date(t); if (isNaN(d)) return ''; const h = new Date(); const dd = d.toDateString() === h.toDateString() ? 'hoy' : d.toDateString() === new Date(h.getTime() + 864e5).toDateString() ? 'mañana' : `${d.getDate()} ${MES[d.getMonth()]}`; return `${dd} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+/* alertas del panel: solo las del día, agrupadas por fenómeno y como mucho 3, de la más grave a la más leve */
+const PARECIDO = { 'granizo': 'tormenta', 'tormenta': 'tormenta', 'ráfaga': 'viento', 'viento': 'viento', 'lluvia': 'lluvia', 'llovizna': 'lluvia', 'calor': 'calor', 'temperatura': 'calor', 'helada': 'frio', 'nieve': 'nieve', 'niebla': 'niebla' };
+const grupo = ev => { const e = String(ev || '').toLowerCase(); return Object.entries(PARECIDO).find(([k]) => e.includes(k))?.[1] || e; };
+function alertasDelDia() {
+  const ahora = Date.now(), fin = new Date(); fin.setHours(24, 0, 0, 0);
+  const vigente = a => (!a.desde || Date.parse(a.desde) < fin.getTime()) && (!a.hasta || Date.parse(a.hasta) > ahora);
+  const items = [];
+  // SMN: por fenómeno, nivel más alto, provincias juntas y el vencimiento más tardío
+  const porEv = new Map();
+  alertasSel().filter(vigente).forEach(a => {
+    const k = (a.tipo === 'acp' ? 'acp:' : '') + grupo(a.evento), g = porEv.get(k);
+    const pv = (a.provs ? [...a.provs].filter(id => S.sel.tipo === 'pais' || provsSel().includes(id)) : []);
+    if (!g) porEv.set(k, { fuente: 'smn', tipo: a.tipo, evento: cap(String(a.evento || 'Alerta').toLowerCase()), nivel: a.nivel, provs: new Set(pv), hasta: a.hasta, g: grupo(a.evento) });
+    else { if ((PESO[a.nivel] || 0) > (PESO[g.nivel] || 0)) { g.nivel = a.nivel; g.evento = cap(String(a.evento || 'Alerta').toLowerCase()); } pv.forEach(id => g.provs.add(id)); if (a.hasta && (!g.hasta || Date.parse(a.hasta) > Date.parse(g.hasta))) g.hasta = a.hasta; }
+  });
+  porEv.forEach(g => items.push({ ...g, txt: [S.sel.tipo === 'prov' || punto() ? '' : listaProv([...g.provs]), g.hasta ? 'hasta ' + fH(g.hasta) : ''].filter(Boolean).join(' · '), origen: g.tipo === 'acp' ? 'SMN · muy corto plazo' : 'SMN' }));
+  // observado en aeropuertos: uno por fenómeno
+  const obsG = new Map();
+  observadoSel().forEach(e => { const ev = fenom(e.wx) || 'Ráfagas fuertes', k = grupo(ev), g = obsG.get(k), nv = /TS|GR/.test(e.wx || '') || (e.r || 0) >= 90 ? 'naranja' : 'amarillo';
+    if (!g) obsG.set(k, { fuente: 'obs', evento: ev, nivel: nv, est: [e.nom.replace(/\s*(Arpt|Aero).*$/i, '')], g: k }); else { g.est.push(e.nom.replace(/\s*(Arpt|Aero).*$/i, '')); if ((PESO[nv] || 0) > (PESO[g.nivel] || 0)) g.nivel = nv; } });
+  obsG.forEach(g => {
+    const donde = g.est.length > 1 ? `${g.est[0]} y ${g.est.length - 1} más` : g.est[0];
+    // si el SMN ya alerta del mismo fenómeno, lo observado lo confirma en la misma línea
+    const smnIt = items.find(x => x.fuente === 'smn' && x.g === g.g && x.tipo !== 'acp') || items.find(x => x.fuente === 'smn' && x.g === g.g);
+    if (smnIt) smnIt.txt = [smnIt.txt, 'observado en ' + donde].filter(Boolean).join(' · ');
+    else items.push({ ...g, txt: donde, origen: 'Observado ahora' });
+  });
+  // pronóstico: solo si el SMN no avisa ya del mismo fenómeno
+  const hay = new Set(items.map(x => x.g));
+  avisosPronostico(punto() ? [puntoRef()].filter(Boolean) : puntosSel()).forEach(a => { const k = grupo(a.evento); if (!hay.has(k)) { hay.add(k); items.push({ ...a, g: k, det: a.txt, txt: [a.provs, a.txt].filter(Boolean).join(' · '), origen: 'Pronóstico' }); } });
+  const orden = { smn: 0, obs: 1, pronostico: 2 };
+  items.sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0) || orden[a.fuente] - orden[b.fuente]);
+  return items;
+}
 function pintarAlertas() {
-  const smn = alertasSel().sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0));
-  const pron = avisosPronostico(punto() ? [puntoRef()].filter(Boolean) : puntosSel());
-  const obs = observadoSel().map(e => ({ fuente: 'obs', evento: fenom(e.wx) || 'Ráfagas fuertes', nivel: /TS|GR/.test(e.wx || '') || (e.r || 0) >= 90 ? 'naranja' : 'amarillo', txt: `${e.nom}${e.r ? ' · ráf. ' + n0(e.r) + ' km/h' : ''} · ${hrel(e.hora)}` }));
-  const it = a => a.fuente === 'pronostico' || a.fuente === 'obs'
-    ? `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(a.evento)} <em>${esc(a.nivel)}</em></b><small>${a.fuente === 'obs' ? 'Observado en aeropuerto' : 'Pronóstico'} · ${esc(a.txt)}</small>${a.provs ? `<small class="prov">${esc(a.provs)}</small>` : ''}</div></div>`
-    : `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(cap(String(a.evento || 'Alerta').toLowerCase()))} <em>${esc(a.nivel === 'info' ? 'informativa' : a.nivel)}</em></b><small>${a.tipo === 'acp' ? 'SMN · aviso a muy corto plazo' : 'SMN · alerta oficial'}${a.hasta ? ' · hasta ' + esc(fH(a.hasta)) : ''}</small>${provsAlerta(a) ? `<small class="prov">${esc(provsAlerta(a))}</small>` : ''}${a.descripcion ? `<p>${esc(String(a.descripcion).slice(0, 200))}${String(a.descripcion).length > 200 ? '…' : ''}</p>` : ''}</div></div>`;
-  const lista = smn.map(it).join('') + obs.map(it).join('') + pron.map(it).join('');
-  $('#alertas').innerHTML = `<div class="cab"><b>Alertas · ${esc(nombreSel())}</b><small>${smn.length ? `${smn.length} del SMN` : 'SMN sin alertas'}</small></div>${lista || '<p class="al-vacia">Sin alertas ni avisos para esta zona.</p>'}
-    <div class="acc"><button id="bCompartir2"><svg><use href="#i-share"/></svg>Compartir</button><a href="https://www.smn.gob.ar/alertas" target="_blank" rel="noopener">Ver en el SMN</a></div>`;
+  const todas = alertasDelDia(), lista = todas.slice(0, 3), resto = todas.length - lista.length;
+  const NIV = { amarillo: 'amarilla', naranja: 'naranja', rojo: 'roja', info: 'informativa' };
+  const it = a => `<div class="al-it n-${a.nivel}"><i></i><div><b>${esc(a.evento)} <em>${esc(NIV[a.nivel] || a.nivel)}</em></b><small>${esc(a.origen)}${a.txt ? ' · ' + esc(a.txt) : ''}</small></div></div>`;
+  $('#alertas').innerHTML = `<div class="cab"><b>Alertas de hoy</b><small>${esc(nombreSel())}</small></div>${lista.map(it).join('') || '<p class="al-vacia">Sin alertas para hoy en esta zona.</p>'}
+    <div class="acc"><button id="bCompartir2"><svg><use href="#i-share"/></svg>Compartir</button><a href="https://www.smn.gob.ar/alertas" target="_blank" rel="noopener">${resto > 0 ? `${resto} más en el SMN` : 'Ver en el SMN'}</a></div>`;
   $('#bCompartir2').onclick = compartir;
 }
 
@@ -886,8 +916,7 @@ async function compartir() {
   const x = c.getContext('2d');
   await document.fonts.ready;
   const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#111a24'); g.addColorStop(1, '#07090c'); x.fillStyle = g; x.fillRect(0, 0, W, H);
-  const cp = capaDe(S.capa), als = alertasSel().slice().sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0));
-  const aviso = als[0] || avisosPronostico(punto() ? [puntoRef()].filter(Boolean) : puntosSel()).sort((a, b) => (PESO[b.nivel] || 0) - (PESO[a.nivel] || 0))[0];
+  const cp = capaDe(S.capa), aviso = alertasDelDia()[0];
   // ---- mapa: ocupa casi todo el alto disponible
   const fs = (S.sel.tipo === 'pais' ? PROV.features : provsSel().map(provPor)).filter(Boolean);
   const bb = turf.bbox({ type: 'FeatureCollection', features: fs });
@@ -930,8 +959,8 @@ async function compartir() {
     const fem = { amarillo: 'amarilla', naranja: 'naranja', rojo: 'roja' }, masc = { amarillo: 'amarillo', naranja: 'naranja', rojo: 'rojo' };
     titulo = aviso.fuente === 'pronostico' ? `Aviso ${masc[aviso.nivel] || ''} · ${ev}` : aviso.fuente === 'obs' ? `Observado · ${ev}` : `Alerta ${fem[aviso.nivel] || ''} · ${ev}`;
     titulo = titulo.replace(/\s+·/, ' ·');
-    const donde = (aviso.fuente === 'pronostico' ? aviso.provs : aviso.fuente === 'obs' ? '' : provsAlerta(aviso)) || nombreSel();
-    sub = `${donde}${aviso.fuente === 'pronostico' ? ' · ' + aviso.txt : aviso.hasta ? ' · hasta ' + fH(aviso.hasta) : ''}${aviso.fuente === 'pronostico' || aviso.fuente === 'obs' ? '' : ' · SMN'}`;
+    const donde = (aviso.fuente === 'pronostico' ? aviso.provs : aviso.fuente === 'obs' ? aviso.txt : provsAlerta(aviso)) || nombreSel();
+    sub = `${donde}${aviso.fuente === 'pronostico' ? ' · ' + (aviso.det || aviso.txt) : aviso.hasta ? ' · hasta ' + fH(aviso.hasta) : ''}${aviso.fuente === 'pronostico' || aviso.fuente === 'obs' ? '' : ' · SMN'}`;
   } else {
     colT = '#eef2f6'; icono(x, cp.ico, 60, 62, 64, '#4cb4ff');
     titulo = `${cp.nom} · ${nombreSel()}`; sub = `${cp.tit}${hora} · sin alertas vigentes`;

@@ -250,22 +250,27 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 @media (max-width:900px){
   .i-nav{display:none}
   .i-hero{height:auto;min-height:0;overflow:visible}
-  #imap{position:relative;height:62vh;height:62dvh;min-height:380px}
-  .i-filtros{top:66px;left:10px;right:10px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
-  .i-filtros::-webkit-scrollbar{display:none}
-  .i-seg button{padding:0 10px}
-  .i-pop{top:112px;left:10px;right:10px;width:auto}
-  .i-busca{width:170px;flex:none}
-  .i-capas{top:112px;left:10px;right:10px;flex-direction:row;overflow-x:auto;scrollbar-width:none}
+  #imap{position:relative;height:70vh;height:70dvh;min-height:460px}
+  /* filtros en dos filas ordenadas: buscador + ubicación, y región + provincia */
+  .i-filtros{top:64px;left:10px;right:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"busca yo" "reg prov";gap:8px}
+  .i-busca{grid-area:busca;width:auto}
+  #fYo{grid-area:yo}
+  .i-seg{grid-area:reg;display:flex}
+  .i-seg button{flex:1 1 0;padding:0 4px;white-space:nowrap}
+  #fProv{grid-area:prov}
+  .i-sel span{max-width:110px}
+  .i-pop{top:160px;left:10px;right:10px;width:auto}
+  .i-pop-busca{top:112px}
+  .i-capas{top:162px;left:10px;right:62px;flex-direction:row;overflow-x:auto;scrollbar-width:none}
   .i-capas .sep{flex:none;width:1px;height:auto;margin:6px 3px}
   .i-capas button{flex:none}
-  .i-tiempo{left:10px;right:10px;top:calc(62dvh - 54px);bottom:auto;gap:8px;padding-right:12px}
+  .i-tiempo{left:10px;right:10px;top:calc(70dvh - 54px);bottom:auto;gap:8px;padding-right:12px}
   .i-t-hora{width:92px;font-size:var(--f1)}
   .i-t-pista span:not(.dia){display:none}
   .i-capas::-webkit-scrollbar{display:none}
-  .i-ley{top:calc(62dvh - 104px);bottom:auto;left:10px;transform:none}
-  .i-ley .esc{width:min(200px,52vw)}
-  .i-ctl{top:166px;bottom:auto;left:auto;right:10px}
+  .i-ley{top:calc(70dvh - 104px);bottom:auto;left:10px;right:10px;transform:none;gap:10px}
+  .i-ley .esc{flex:1;width:auto;min-width:0}
+  .i-ctl{top:162px;bottom:auto;left:auto;right:10px}
   .i-ctl #bMas,.i-ctl #bMenos{display:none}
   .i-panel{position:static;width:auto;padding:10px;overflow:visible}
   .i-fuentes{position:static;padding:0 12px 6px;left:auto}

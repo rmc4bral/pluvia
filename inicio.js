@@ -239,7 +239,7 @@ function encuadrar(b) {
   map.invalidateSize(false);
   const ancho = innerWidth > 900, izq = ancho ? ($('#capas').getBoundingClientRect().right || 220) + 24 : 10;
   const der = ancho ? innerWidth - ($('#panel').getBoundingClientRect().left || innerWidth - 370) + 24 : 10;
-  map.fitBounds(b, { paddingTopLeft: [izq, ancho ? 130 : 160], paddingBottomRight: [der, ancho ? 130 : 70], maxZoom: 9, animate: !!map._loaded });
+  map.fitBounds(b, { paddingTopLeft: [izq, ancho ? 130 : 216], paddingBottomRight: [der, ancho ? 130 : 110], maxZoom: 9, animate: !!map._loaded });
 }
 function dibujarProvincias() {
   const todos = PROV.features.flatMap(anillos).map(r => r.map(q => [q[1], q[0]]));

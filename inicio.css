@@ -11,7 +11,7 @@
 }
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth}
-html,body{margin:0;background:var(--bg);color:var(--ink)}
+html,body{margin:0;background:var(--bg);color:var(--ink);overflow-x:hidden;overscroll-behavior-x:none}
 body{font:400 var(--f2)/1.45 'Outfit',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0;-webkit-tap-highlight-color:transparent}
 a{color:var(--acc);text-decoration:none}
@@ -261,7 +261,7 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
   .i-sel span{max-width:110px}
   .i-pop{top:160px;left:10px;right:10px;width:auto}
   .i-pop-busca{top:112px}
-  .i-capas{top:162px;left:10px;right:62px;flex-direction:row;overflow-x:auto;scrollbar-width:none}
+  .i-capas{top:162px;left:10px;right:62px;flex-direction:row;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;touch-action:pan-x;-webkit-overflow-scrolling:touch}
   .i-capas .sep{flex:none;width:1px;height:auto;margin:6px 3px}
   .i-capas button{flex:none}
   .i-tiempo{left:10px;right:10px;top:calc(70dvh - 54px);bottom:auto;gap:8px;padding-right:12px}

@@ -751,6 +751,11 @@ function pintarListaProv() {
   $('#provLista').querySelectorAll('[data-prov]').forEach(b => b.onclick = () => elegir({ tipo: 'prov', id: b.dataset.prov }));
 }
 function iniciarFiltros() {
+  // los controles que flotan sobre el mapa no le pasan gestos: deslizar las capas no mueve el mapa
+  ['#capas', '.i-filtros', '#tiempo', '#leyenda', '.i-ctl', '#provLista', '#buscaLista'].forEach(sel => {
+    const el = $(sel); if (!el) return;
+    ['touchstart', 'touchmove', 'pointerdown', 'pointermove'].forEach(t => el.addEventListener(t, e => e.stopPropagation(), { passive: true }));
+  });
   $('#fReg').querySelectorAll('button').forEach(b => b.onclick = () => elegir(b.dataset.reg === 'pais' ? { tipo: 'pais', id: 'pais' } : { tipo: 'region', id: b.dataset.reg }));
   $('#fProv').onclick = e => { e.stopPropagation(); const l = $('#provLista'); pintarListaProv(); l.hidden = !l.hidden; l.style.left = innerWidth > 900 ? ($('#fProv').getBoundingClientRect().left) + 'px' : ''; $('#fProv').setAttribute('aria-expanded', String(!l.hidden)); };
   document.addEventListener('click', e => { if (!e.target.closest('#provLista') && !e.target.closest('#fProv')) $('#provLista').hidden = true; });

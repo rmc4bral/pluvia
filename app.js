@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.62';
+const VERSION = '1.63';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);

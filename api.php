@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.62 · rodma.dev
+ * Pluvia v1.63 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.62 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.63 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -385,14 +385,14 @@ function sat_alto(): int { $b = sat_bbox(); return (int)round(SAT_ANCHO * ($b[3]
 /* contexto: el resto del disco que ve GOES-East (de -140° a +10°), en menor resolución, para que el mapa no termine en un borde */
 const CTX_LNG = [-140, 10];
 const CTX_LAT = [-72, 12];
-const CTX_ANCHO = 1600;
+const CTX_ANCHO = 2000;
 function ctx_bbox(): array { return [merc_x(CTX_LNG[0]), merc_y(CTX_LAT[0]), merc_x(CTX_LNG[1]), merc_y(CTX_LAT[1])]; }
 function ctx_alto(): int { $b = ctx_bbox(); return (int)round(CTX_ANCHO * ($b[3] - $b[1]) / ($b[2] - $b[0])); }
 function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satellitemaps.nesdis.noaa.gov/arcgis/rest/services/ABI13_Last_24hr/ImageServer'; }
 function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
 /* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
 function pedir(string $url, int $espera = 20): array {
-    $ua = 'Pluvia/1.62 (clima; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.63 (clima; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
@@ -406,22 +406,22 @@ function pedir(string $url, int $espera = 20): array {
     return ['cod' => $cod, 'tipo' => $tipo, 'cuerpo' => $b === false ? '' : $b, 'error' => $b === false ? 'sin respuesta' : ''];
 }
 function es_imagen(array $r, int $min = 15000): bool { return $r['cod'] === 200 && stripos($r['tipo'], 'image/') === 0 && strlen($r['cuerpo']) > $min; }
-function noaa_img(int $ms, ?array $b = null, int $w = 0, int $h = 0): string {
+function noaa_img(int $ms, ?array $b = null, int $w = 0, int $h = 0, string $fmt = 'png'): string {
     $b = $b ?? sat_bbox(); $w = $w ?: SAT_ANCHO; $h = $h ?: sat_alto();
     return url_noaa() . '/exportImage?' . http_build_query(['bbox' => implode(',', array_map(fn($v) => round($v), $b)), 'bboxSR' => 102100, 'imageSR' => 102100,
-        'size' => $w . ',' . $h, 'time' => $ms, 'format' => 'png', 'interpolation' => 'RSP_BilinearInterpolation', 'f' => 'image']);
+        'size' => $w . ',' . $h, 'time' => $ms, 'format' => $fmt, 'interpolation' => 'RSP_BilinearInterpolation', 'f' => 'image']);
 }
-function gibs_img(int $ms, ?array $b = null, int $w = 0, int $h = 0): string {
+function gibs_img(int $ms, ?array $b = null, int $w = 0, int $h = 0, string $fmt = 'png'): string {
     $b = $b ?? sat_bbox(); $w = $w ?: SAT_ANCHO; $h = $h ?: sat_alto();
     return url_gibs_wms() . '?' . http_build_query(['SERVICE' => 'WMS', 'REQUEST' => 'GetMap', 'VERSION' => '1.3.0', 'LAYERS' => 'GOES-East_ABI_Band13_Clean_Infrared', 'STYLES' => '',
-        'CRS' => 'EPSG:3857', 'BBOX' => implode(',', array_map(fn($v) => round($v), $b)), 'WIDTH' => $w, 'HEIGHT' => $h, 'FORMAT' => 'image/png', 'TRANSPARENT' => 'TRUE',
+        'CRS' => 'EPSG:3857', 'BBOX' => implode(',', array_map(fn($v) => round($v), $b)), 'WIDTH' => $w, 'HEIGHT' => $h, 'FORMAT' => $fmt === 'jpg' ? 'image/jpeg' : 'image/png', 'TRANSPARENT' => $fmt === 'jpg' ? 'FALSE' : 'TRUE',
         'TIME' => gmdate('Y-m-d\TH:i:s\Z', intdiv($ms, 1000))]);
 }
 /* guarda una imagen en la carpeta del satélite y borra las de más de 6 horas */
 function sat_guardar(string $f, string $img): void {
     if (!is_dir(SAT_DIR)) @mkdir(SAT_DIR, 0750, true);
     file_put_contents($f, $img, LOCK_EX);
-    if (mt_rand(1, 40) === 1) foreach (glob(SAT_DIR . '/*.png') ?: [] as $x) if (filemtime($x) < time() - 6 * 3600) @unlink($x);
+    if (mt_rand(1, 40) === 1) foreach (glob(SAT_DIR . '/*.{png,jpg}', GLOB_BRACE) ?: [] as $x) if (filemtime($x) < time() - 6 * 3600) @unlink($x);
 }
 /* lista de imágenes disponibles: la última y una cada 20 min hacia atrás, 2 horas */
 function sat_lista(): array {
@@ -479,22 +479,24 @@ if ($accion === 'satTesela' && $metodo === 'GET') {
     readfile($f); exit;
 }
 if ($accion === 'satImagen' && $metodo === 'GET') {
+    @set_time_limit(90);
     $l = sat_lista(); $t = (int)($_GET['t'] ?? 0);
     if (!in_array($t, $l['cuadros'] ?? [], true) || empty($l['fuente'])) salir(404, ['error' => 'Imagen no disponible']);
     $ctx = ($_GET['r'] ?? '') === 'ctx';
-    $f = SAT_DIR . '/' . $l['fuente'] . ($ctx ? '-ctx' : '') . "-r2-$t.png";
+    $f = SAT_DIR . '/' . $l['fuente'] . ($ctx ? '-ctx3' : '') . "-r2-$t" . ($ctx ? '.jpg' : '.png');
     if (!file_exists($f)) {
         $fp = fopen($f . '.lock', 'c'); if ($fp) flock($fp, LOCK_EX);
         clearstatcache(true, $f);
         if (!file_exists($f)) {
             $b = $ctx ? ctx_bbox() : null; $w = $ctx ? CTX_ANCHO : 0; $h = $ctx ? ctx_alto() : 0;
-            $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t, $b, $w, $h) : gibs_img($t, $b, $w, $h), 25);
+            $fmt = $ctx ? 'jpg' : 'png';
+            $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t, $b, $w, $h, $fmt) : gibs_img($t, $b, $w, $h, $fmt), 60);
             if (es_imagen($img)) sat_guardar($f, $img['cuerpo']);
         }
         if ($fp) { flock($fp, LOCK_UN); fclose($fp); @unlink($f . '.lock'); }
     }
     if (!file_exists($f)) salir(502, ['error' => 'La fuente no entregó la imagen']);
-    header('Content-Type: image/png');
+    header('Content-Type: ' . ($ctx ? 'image/jpeg' : 'image/png'));
     header('Cache-Control: public, max-age=86400, immutable');
     header('Content-Length: ' . filesize($f));
     readfile($f); exit;

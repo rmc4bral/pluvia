@@ -621,12 +621,13 @@ function realceLienzo(x, w, h, modo = 'sat') {
   } catch (e) { /* se muestra tal cual */ }
 }
 /* cada cuadro de la secuencia llega del servidor (mismo sitio) y se realza acá */
-function realzar(url, modo) {
+function realzar(url, modo, hueco) {
   return new Promise(ok => {
     const img = new Image();
     img.onload = () => {
       const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
       const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); realceLienzo(x, c.width, c.height, modo);
+      if (hueco) hueco(x, c.width, c.height);
       c.toBlob(b => ok(b ? { url: URL.createObjectURL(b), canvas: c } : null), 'image/png');
     };
     img.onerror = () => ok(null);
@@ -701,7 +702,14 @@ async function satelite(on) {
   const limC = L.latLngBounds([SAT.ctx.lat[0], SAT.ctx.lng[0]], [SAT.ctx.lat[1], SAT.ctx.lng[1]]);
   for (const c of satCuadros.slice().reverse()) {
     const t = c.t.getTime(), clave = 'ctx' + S.capa + t; let r = SAT_LISTO.get(clave);
-    if (!r) { r = await realzar(`api.php?accion=satImagen&r=ctx&t=${t}`, S.capa); if (r) SAT_LISTO.set(clave, r); }
+    // el contexto deja vacío el rectángulo de la imagen principal: si no, las nubes se ven dos veces y aparece un borde
+    const mx = g => g * Math.PI / 180, my = l => Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360));
+    const hueco = (x, w, h) => {
+      const X = g => (mx(g) - mx(SAT.ctx.lng[0])) / (mx(SAT.ctx.lng[1]) - mx(SAT.ctx.lng[0])) * w, Y = l => (my(SAT.ctx.lat[1]) - my(l)) / (my(SAT.ctx.lat[1]) - my(SAT.ctx.lat[0])) * h;
+      const x0 = Math.ceil(X(SAT.lng[0])) + 1, x1 = Math.floor(X(SAT.lng[1])) - 1, y0 = Math.ceil(Y(SAT.lat[1])) + 1, y1 = Math.floor(Y(SAT.lat[0])) - 1;
+      x.clearRect(x0, y0, x1 - x0, y1 - y0);
+    };
+    if (!r) { r = await realzar(`api.php?accion=satImagen&r=ctx&t=${t}`, S.capa, hueco); if (r) SAT_LISTO.set(clave, r); }
     if (yo !== satPedido) return;
     if (!r) continue;
     c.ctx = L.imageOverlay(r.url, limC, { pane: 'satctx', opacity: satCuadros[satI] === c ? .9 : 0, className: 'sat-ctx', interactive: false }).addTo(map);

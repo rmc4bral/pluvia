@@ -314,14 +314,8 @@ function pintarEstaciones() {
 
 /* ---------- alertas del SMN sobre el mapa ---------- */
 const COL_AL = { amarillo: '#ffc94a', naranja: '#ff9a3d', rojo: '#ff5b5b', info: '#4cb4ff' };
-function dibujarAlertas() {
-  gAl.clearLayers();
-  ALERTAS.forEach(a => (a.zonas || []).forEach(z => {
-    L.geoJSON(z.geo, { style: { color: COL_AL[a.nivel] || '#4cb4ff', weight: 1.1, opacity: .9, fill: true, fillOpacity: 0, dashArray: a.tipo === 'acp' ? '4 4' : null } })
-      .bindTooltip(`<b>${esc(cap(String(a.evento || '').toLowerCase()))}</b> · ${esc(a.nivel)}<br>${esc(z.nombre)}`, { sticky: true, className: 'i-tt', opacity: 1 })
-      .addTo(gAl);
-  }));
-}
+/* las zonas de alerta no se dibujan sobre el mapa: las alertas se informan en el panel con sus provincias */
+function dibujarAlertas() { gAl.clearLayers(); }
 /* zonas de cada alerta, ajustadas a los límites de las provincias:
    los polígonos del SMN (por departamento) se unen y se recortan con cada provincia que cubren de verdad
    (más de 30 km²), así los bordes coinciden con el mapa y solo se nombran las provincias afectadas */
@@ -419,7 +413,7 @@ function horasDia(p, d) {
   const hs = CLIMA.horas || [], f0 = (hs[H0] || '').slice(0, 10);
   const fecha = d === 0 ? f0 : (() => { const t = new Date(f0 + 'T12:00:00'); t.setDate(t.getDate() + 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; })();
   const r = [];
-  for (let i = H0; i < hs.length; i++) if (hs[i].slice(0, 10) === fecha) r.push({ h: HORA(i), mm: p.hs[1][i] || 0, pr: p.hs[2][i] || 0, wc: p.hs[3][i] || 0 });
+  for (let i = H0; i < hs.length; i++) if (hs[i].slice(0, 10) === fecha) r.push({ h: HORA(i), mm: p.hs[1][i] || 0, pr: p.hs[2][i] || 0, wc: p.hs[3][i] || 0, t: p.hs[0][i], raf: p.hs[4][i] || 0, v: p.hs[6] ? p.hs[6][i] : null, dia: HORA(i) >= 7 && HORA(i) < 20 ? 1 : 0 });
   return { r, fecha };
 }
 function pintarProx(p) {
@@ -439,8 +433,14 @@ function pintarProx(p) {
   el.innerHTML = `<div class="dias-sel" role="tablist"><button role="tab" data-d="0" class="${d ? '' : 'on'}" aria-selected="${!d}">Hoy</button><button role="tab" data-d="1" class="${d ? 'on' : ''}" aria-selected="${!!d}">${esc(manNom)}</button></div>
     <div class="cifras"><span><b class="num">${n1(mm)}</b> mm</span><span><b class="num">${n0(prob)}%</b> prob. de lluvia</span></div>
     <p class="res${ini ? ' si' : ''}">${cuando}</p>
-    ${ini ? `<div class="barras">${barras}</div><div class="marcas">${marcas}</div>` : ''}`;
+    ${ini ? `<div class="barras">${barras}</div><div class="marcas">${marcas}</div>` : ''}
+    ${S.verHoras ? `<div class="horas" role="table" aria-label="Pronóstico por hora">${r.map(y => {
+      const malo = y.wc >= 95 || y.mm >= 2 || y.raf >= 50;
+      return `<div class="hr${malo ? ' malo' : ''}" role="row"><span class="h num">${hh(y.h)}</span>${icoWx(y.wc, y.dia)}<span class="t num">${n0(y.t)}°</span><span class="ll num">${y.mm >= 0.1 ? n1(y.mm) + ' mm' : ''}</span><span class="pr num">${y.pr >= 10 ? y.pr + '%' : ''}</span><span class="rf num"><svg><use href="#i-wind"/></svg>${n0(y.raf)}</span></div>`;
+    }).join('')}</div>` : ''}
+    ${r.length ? `<button class="ver-mas" aria-expanded="${!!S.verHoras}">${S.verHoras ? 'Ver menos' : 'Ver por hora'}<svg class="${S.verHoras ? 'arr' : ''}"><use href="#i-chd"/></svg></button>` : ''}`;
   el.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { S.dia = +b.dataset.d; pintarProx(puntoRef()); });
+  const vm = el.querySelector('.ver-mas'); if (vm) vm.onclick = () => { S.verHoras = !S.verHoras; pintarProx(puntoRef()); };
 }
 
 /* ---------- panel: alertas de la selección ---------- */
@@ -912,13 +912,7 @@ async function compartir() {
     oc.putImageData(img, 0, 0);
     x.save(); camino(PROV.features); x.clip(); x.imageSmoothingEnabled = true; x.drawImage(off, box.x, box.y, w * paso, h * paso); x.restore();
   }
-  // solo la alerta del encabezado, y solo en las provincias que se nombran
-  const enImg = als.length ? [als[0]] : [];
-  const anillosGeo = g => { const gm = g.geometry || g; return gm.type === 'Polygon' ? gm.coordinates : gm.type === 'MultiPolygon' ? gm.coordinates.flat() : []; };
-  enImg.forEach(a => (a.zonas || []).filter(z => S.sel.tipo === 'pais' || !z.prov || provsSel().includes(z.prov)).forEach(z => {
-    x.beginPath(); anillosGeo(z.geo).forEach(r => r.forEach((q, i) => { const [a2, b2] = P(q[0], q[1]); i ? x.lineTo(a2, b2) : x.moveTo(a2, b2); }));
-    x.lineWidth = 1.8; x.strokeStyle = COL_AL[a.nivel] || '#4cb4ff'; x.stroke();
-  }));
+
   camino(PROV.features); x.lineWidth = .9; x.strokeStyle = sat ? 'rgba(255,255,255,.38)' : 'rgba(255,255,255,.24)'; x.stroke();
   if (S.sel.tipo !== 'pais') { camino(fs); x.lineWidth = 1.8; x.strokeStyle = '#4cb4ff'; x.stroke(); }
   if (punto()) { const [a2, b2] = P(punto().lng, punto().lat); x.beginPath(); x.arc(a2, b2, 11, 0, 7); x.fillStyle = '#4cb4ff'; x.fill(); x.lineWidth = 4; x.strokeStyle = '#fff'; x.stroke(); }

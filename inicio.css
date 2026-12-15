@@ -172,6 +172,20 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .verif:empty{display:none}
 .verif svg{width:14px;height:14px;color:var(--acc);margin-top:1px}
 .verif b{color:var(--ink);font-weight:500}
+.ver-mas{display:inline-flex;align-items:center;gap:4px;margin-top:10px;color:var(--acc);font-size:var(--f1);font-weight:500}
+.ver-mas svg{width:14px;height:14px;transition:transform .2s}
+.ver-mas svg.arr{transform:rotate(180deg)}
+.horas{margin-top:10px;border-top:1px solid var(--line)}
+.horas .hr{display:grid;grid-template-columns:44px 26px 38px minmax(0,1fr) 40px 58px;align-items:center;gap:6px;height:32px;font-size:var(--f1)}
+.horas .hr+.hr{border-top:1px solid rgba(255,255,255,.05)}
+.horas .hr svg.wx{width:22px;height:22px}
+.horas .h{color:var(--mut)}
+.horas .t{font-weight:500;font-size:var(--f2)}
+.horas .ll{color:var(--acc)}
+.horas .pr{color:var(--acc);font-size:11px;font-weight:600;text-align:right}
+.horas .rf{display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;color:var(--mut)}
+.horas .rf svg{width:12px;height:12px}
+.horas .hr.malo .h{color:var(--amb);font-weight:600}
 .i-semana{flex:none;padding:14px 14px 8px}
 .i-semana .cab{margin-bottom:4px}.i-semana .cab b{font-size:var(--f2);font-weight:500}
 .i-semana .dia{display:grid;grid-template-columns:40px 26px 32px 30px minmax(36px,1fr) 30px 58px;align-items:center;gap:6px;height:36px;font-size:var(--f2)}

@@ -1,4 +1,4 @@
-# Pluvia v1.61 · Registro de lluvias
+# Pluvia v1.62 · Registro de lluvias
 
 ## Archivos
 - `inicio.html`, `inicio.css`, `inicio.js`: página de inicio pública en `/` (mapa del clima de Argentina, alertas, compartir). Incluye línea de tiempo de 48 h, observaciones METAR de aeropuertos (NOAA AWC, dominio público), confianza entre modelos y verificación contra lo medido. `geo/` tiene las provincias (INDEC simplificado) y los puntos de la grilla nacional.

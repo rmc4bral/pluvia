@@ -221,15 +221,20 @@ const CapaAnim = L.Layer.extend({
 function iniciarMapa() {
   map = L.map('imap', { zoomControl: false, attributionControl: false, minZoom: 3, maxZoom: 11, worldCopyJump: false, zoomSnap: .25 });
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, className: 'base-gris' }).addTo(map);
+  map.createPane('satctx').style.zIndex = 385;
   map.createPane('sat').style.zIndex = 390;
   map.createPane('nombres').style.zIndex = 620; map.getPane('nombres').style.pointerEvents = 'none';
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, pane: 'nombres', opacity: .55 }).addTo(map);
+  map.setMaxBounds(L.latLngBounds([-72, -140], [12, 10])); map.options.maxBoundsViscosity = .85;
+  zoomMinimo();
   encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
   $('#bMas').onclick = () => map.zoomIn(); $('#bMenos').onclick = () => map.zoomOut();
   // si cambia el tamaño de la ventana, se vuelve a encuadrar la zona elegida
-  let tRes; addEventListener('resize', () => { clearTimeout(tRes); tRes = setTimeout(() => { if (PROV && !S.sel.lugar) encuadrarSel(); }, 250); });
+  let tRes; addEventListener('resize', () => { clearTimeout(tRes); tRes = setTimeout(() => { zoomMinimo(); if (PROV && !S.sel.lugar) encuadrarSel(); }, 250); });
   map.on('zoomend', () => pintarEtiquetas());
 }
+/* zoom mínimo según el ancho de la pantalla: el mapa no muestra más allá de los 150° de longitud que cubre el satélite */
+function zoomMinimo() { const w = map.getSize().x || innerWidth; map.setMinZoom(Math.max(3, Math.ceil(Math.log2(w * 360 / (150 * 256)) * 4) / 4)); }
 function encuadrarSel() {
   if (S.sel.tipo === 'pais') encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
   else { const fs = provsSel().map(provPor).filter(Boolean); const b = turf.bbox({ type: 'FeatureCollection', features: fs }); encuadrar([[b[1], b[0]], [b[3], b[2]]]); }
@@ -650,7 +655,7 @@ function detalleSat() {
 function verSat(i) {
   if (!satCuadros.length) return;
   i = (i + satCuadros.length) % satCuadros.length;
-  satCuadros.forEach((c, k) => c.capa.setOpacity(k === i ? .9 : 0)); satI = i;
+  satCuadros.forEach((c, k) => { c.capa.setOpacity(k === i ? .9 : 0); if (c.ctx) c.ctx.setOpacity(k === i ? .9 : 0); }); satI = i;
   marcaSat(); pintarTiempo();
   if (!satTimer) detalleSat();
 }
@@ -669,7 +674,7 @@ async function satelite(on) {
   const yo = ++satPedido;
   clearInterval(satTimer); satTimer = null;
   if (satDet) { map.removeLayer(satDet); satDet = null; }
-  satCuadros.forEach(c => map.removeLayer(c.capa)); satCuadros = [];
+  satCuadros.forEach(c => { map.removeLayer(c.capa); if (c.ctx) map.removeLayer(c.ctx); }); satCuadros = [];
   if (mascara) mascara.setStyle({ fillOpacity: on ? .18 : .6 });
   if (!on) { pintarTiempo(); return; }
   const ley = t => { const el = $('#leyenda b'); if (el) el.textContent = t; };
@@ -691,6 +696,16 @@ async function satelite(on) {
   }
   if (!satCuadros.length) { ley('Satélite no disponible en este momento'); return; }
   verSat(satCuadros.length - 1);
+  // después, el contexto (resto del continente y el océano), de la última imagen hacia atrás
+  if (!SAT.ctx) return;
+  const limC = L.latLngBounds([SAT.ctx.lat[0], SAT.ctx.lng[0]], [SAT.ctx.lat[1], SAT.ctx.lng[1]]);
+  for (const c of satCuadros.slice().reverse()) {
+    const t = c.t.getTime(), clave = 'ctx' + S.capa + t; let r = SAT_LISTO.get(clave);
+    if (!r) { r = await realzar(`api.php?accion=satImagen&r=ctx&t=${t}`, S.capa); if (r) SAT_LISTO.set(clave, r); }
+    if (yo !== satPedido) return;
+    if (!r) continue;
+    c.ctx = L.imageOverlay(r.url, limC, { pane: 'satctx', opacity: satCuadros[satI] === c ? .9 : 0, className: 'sat-ctx', interactive: false }).addTo(map);
+  }
 }
 const horaSat = c => c.t.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' });
 function marcaSat() {

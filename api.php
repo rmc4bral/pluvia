@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.61 · rodma.dev
+ * Pluvia v1.62 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.61 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.62 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -382,11 +382,17 @@ function merc_x(float $lng): float { return $lng * 20037508.34 / 180; }
 function merc_y(float $lat): float { return log(tan((90 + $lat) * M_PI / 360)) * 20037508.34 / M_PI; }
 function sat_bbox(): array { return [merc_x(SAT_LNG[0]), merc_y(SAT_LAT[0]), merc_x(SAT_LNG[1]), merc_y(SAT_LAT[1])]; }
 function sat_alto(): int { $b = sat_bbox(); return (int)round(SAT_ANCHO * ($b[3] - $b[1]) / ($b[2] - $b[0])); }
+/* contexto: el resto del disco que ve GOES-East (de -140° a +10°), en menor resolución, para que el mapa no termine en un borde */
+const CTX_LNG = [-140, 10];
+const CTX_LAT = [-72, 12];
+const CTX_ANCHO = 1600;
+function ctx_bbox(): array { return [merc_x(CTX_LNG[0]), merc_y(CTX_LAT[0]), merc_x(CTX_LNG[1]), merc_y(CTX_LAT[1])]; }
+function ctx_alto(): int { $b = ctx_bbox(); return (int)round(CTX_ANCHO * ($b[3] - $b[1]) / ($b[2] - $b[0])); }
 function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satellitemaps.nesdis.noaa.gov/arcgis/rest/services/ABI13_Last_24hr/ImageServer'; }
 function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
 /* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
 function pedir(string $url, int $espera = 20): array {
-    $ua = 'Pluvia/1.61 (clima; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.62 (clima; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
@@ -452,7 +458,7 @@ function sat_lista(): array {
 }
 if ($accion === 'satLista' && $metodo === 'GET') {
     $l = sat_lista(); $b = sat_bbox();
-    publico_salir(['fuente' => $l['fuente'] ?? null, 'cuadros' => $l['cuadros'] ?? [], 'lng' => SAT_LNG, 'lat' => SAT_LAT, 'diag' => $l['diag'] ?? []], 240);
+    publico_salir(['fuente' => $l['fuente'] ?? null, 'cuadros' => $l['cuadros'] ?? [], 'lng' => SAT_LNG, 'lat' => SAT_LAT, 'ctx' => ['lng' => CTX_LNG, 'lat' => CTX_LAT], 'diag' => $l['diag'] ?? []], 240);
 }
 /* teselas de detalle (zoom 6 y 7, la resolución real del canal 13 es de 2 km) para ver una provincia con nitidez */
 if ($accion === 'satTesela' && $metodo === 'GET') {
@@ -475,11 +481,16 @@ if ($accion === 'satTesela' && $metodo === 'GET') {
 if ($accion === 'satImagen' && $metodo === 'GET') {
     $l = sat_lista(); $t = (int)($_GET['t'] ?? 0);
     if (!in_array($t, $l['cuadros'] ?? [], true) || empty($l['fuente'])) salir(404, ['error' => 'Imagen no disponible']);
-    $f = SAT_DIR . '/' . $l['fuente'] . "-r2-$t.png";
+    $ctx = ($_GET['r'] ?? '') === 'ctx';
+    $f = SAT_DIR . '/' . $l['fuente'] . ($ctx ? '-ctx' : '') . "-r2-$t.png";
     if (!file_exists($f)) {
         $fp = fopen($f . '.lock', 'c'); if ($fp) flock($fp, LOCK_EX);
         clearstatcache(true, $f);
-        if (!file_exists($f)) { $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t) : gibs_img($t)); if (es_imagen($img)) sat_guardar($f, $img['cuerpo']); }
+        if (!file_exists($f)) {
+            $b = $ctx ? ctx_bbox() : null; $w = $ctx ? CTX_ANCHO : 0; $h = $ctx ? ctx_alto() : 0;
+            $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t, $b, $w, $h) : gibs_img($t, $b, $w, $h), 25);
+            if (es_imagen($img)) sat_guardar($f, $img['cuerpo']);
+        }
         if ($fp) { flock($fp, LOCK_UN); fclose($fp); @unlink($f . '.lock'); }
     }
     if (!file_exists($f)) salir(502, ['error' => 'La fuente no entregó la imagen']);

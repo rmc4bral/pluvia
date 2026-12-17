@@ -680,7 +680,7 @@ async function satelite(on) {
   if (!on) { pintarTiempo(); return; }
   const ley = t => { const el = $('#leyenda b'); if (el) el.textContent = t; };
   ley('Satélite · cargando la última imagen…');
-  try { SAT = await (await fetch('api.php?accion=satLista', { cache: 'no-store' })).json(); } catch (e) { SAT = null; }
+  try { SAT = await (window.__satLista || fetch('api.php?accion=satLista')).then(r => r.clone ? r.clone().json() : r); window.__satLista = null; } catch (e) { SAT = null; }
   if (yo !== satPedido) return;
   if (!SAT || !SAT.cuadros || !SAT.cuadros.length) { ley('Satélite no disponible en este momento'); return; }
   for (const k of [...SAT_LISTO.keys()]) if (!SAT.cuadros.includes(+k.replace(/^\D+/, ''))) SAT_LISTO.delete(k);
@@ -715,7 +715,7 @@ async function satelite(on) {
     satCuadros.push(c); satCuadros.sort((a, b) => a.t - b.t);
     if (actual) satI = satCuadros.indexOf(actual);
     if (satCuadros.length === 1) await verSat(0); else pintarTiempo();
-    if (!satTimer && !satPausado && satCuadros.length >= 3) animarSat();
+    if (!satTimer && !satPausado && satCuadros.length >= 2) animarSat();   // el bucle arranca con 2 imágenes
   };
   // 1) la última imagen; 2) el resto de la secuencia, de a tres a la vez; 3) recién después, los costados (contexto)
   const orden = SAT.cuadros.slice().reverse();

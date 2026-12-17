@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.69 · rodma.dev
+ * Pluvia v1.70 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.69 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.70 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -392,7 +392,7 @@ function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satel
 function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
 /* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
 function pedir(string $url, int $espera = 20): array {
-    $ua = 'Pluvia/1.69 (clima; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.70 (clima; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
@@ -423,9 +423,9 @@ function sat_guardar(string $f, string $img): void {
     file_put_contents($f, $img, LOCK_EX);
     if (mt_rand(1, 40) === 1) foreach (glob(SAT_DIR . '/*.{png,jpg}', GLOB_BRACE) ?: [] as $x) if (filemtime($x) < time() - 6 * 3600) @unlink($x);
 }
-/* lista de imágenes disponibles: la última y una cada 10 min hacia atrás (7 imágenes, una cada 20 min, 2 h) */
+/* lista de imágenes disponibles: la última y una cada 10 min hacia atrás (7 imágenes, una cada 10 min: la última hora) */
 function sat_lista(): array {
-    return cache_pub('sat-lista8', 300, function () {
+    return cache_pub('sat-lista9', 300, function () {
         $diez = 600000; $diag = []; $t0 = microtime(true); @set_time_limit(60);
         $resta = fn() => (int)max(3, 40 - (microtime(true) - $t0));
         // NOAA: la última hora publicada sale de la información del servicio
@@ -439,7 +439,7 @@ function sat_lista(): array {
             $diag[] = 'noaa imagen: ' . $img['cod'] . ' ' . $img['tipo'] . ' ' . strlen($img['cuerpo']);
             if (es_imagen($img)) {
                 sat_guardar(SAT_DIR . "/noaa-r4-$fin.jpg", $img['cuerpo']);
-                return ['fuente' => 'noaa', 'cuadros' => array_map(fn($k) => $fin - $k * 2 * $diez, range(6, 0)), 'diag' => $diag];
+                return ['fuente' => 'noaa', 'cuadros' => array_map(fn($k) => $fin - $k * $diez, range(6, 0)), 'diag' => $diag];
             }
         }
         // NASA GIBS: se busca la última hora publicada, de a 10 min
@@ -450,7 +450,7 @@ function sat_lista(): array {
             if ($k < 3 || es_imagen($img)) $diag[] = 'gibs ' . gmdate('H:i', intdiv($t, 1000)) . ': ' . $img['cod'] . ' ' . $img['tipo'] . ' ' . strlen($img['cuerpo']);
             if (es_imagen($img)) {
                 sat_guardar(SAT_DIR . "/gibs-r4-$t.jpg", $img['cuerpo']);
-                return ['fuente' => 'gibs', 'cuadros' => array_map(fn($k) => $t - $k * 2 * $diez, range(6, 0)), 'diag' => $diag];
+                return ['fuente' => 'gibs', 'cuadros' => array_map(fn($k) => $t - $k * $diez, range(6, 0)), 'diag' => $diag];
             }
         }
         return ['fuente' => null, 'cuadros' => [], 'diag' => $diag, 'hora' => date('c')];

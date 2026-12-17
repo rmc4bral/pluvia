@@ -690,10 +690,10 @@ async function verSat(i, suave = false) {
   await pintarBlob(c.blob, sig.a); if (bc) await pintarBlob(bc, sig.b);
   if (yo !== satDibujo || !SATV) return;
   const capas = p => [p.capa, bc ? p.ctx : null].filter(Boolean);
-  capas(sig).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = suave ? 'opacity .22s linear' : 'none'; } l.setOpacity(.9); });
+  capas(sig).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = suave ? 'opacity .35s linear' : 'none'; } l.setOpacity(.9); });
   // la anterior se oculta siempre, salvo que haya vuelto a ser la visible: nunca quedan dos a la vez
   const ocultar = () => { if (!SATV || SATV[satVis] === vis) return; [vis.capa, bc ? vis.ctx : null].filter(Boolean).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); };
-  if (suave) setTimeout(ocultar, 240); else ocultar();
+  if (suave) setTimeout(ocultar, 380); else ocultar();
   satVis = 1 - satVis; satI = i;
   marcaSat(); pintarTiempo();
   if (!satTimer) detalleSat();
@@ -706,9 +706,9 @@ function animarSat() {
   if (satDet) { map.removeLayer(satDet); satDet = null; }
   let pausa = 0;
   satTimer = setInterval(() => {
-    if (satI === satCuadros.length - 1 && pausa++ < 2) return;   // la última imagen queda un instante más
+    if (satI === satCuadros.length - 1 && pausa++ < 1) return;   // la última imagen (la más actual) queda el doble
     pausa = 0; verSat(satI + 1, true);
-  }, 420);
+  }, 1000);
   pintarTiempo();
 }
 async function satelite(on) {

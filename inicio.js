@@ -674,8 +674,7 @@ const pintarBlob = async (blob, cv, hueco) => {
   realceLienzo(x, cv.width, cv.height, S.capa === 'nubes' ? 'nubes' : 'sat'); if (hueco) hueco(x, cv.width, cv.height);
   return true;
 };
-/* muestra una imagen de la secuencia; en la animación, la nueva aparece por encima con un fundido corto
-   y recién entonces se oculta la anterior: sin parpadeo ni aclarado */
+/* muestra una imagen de la secuencia: la nueva se dibuja oculta y se cambia de golpe, sin transición */
 async function verSat(i, suave = false) {
   if (!satCuadros.length || !SATV) return;
   i = (i + satCuadros.length) % satCuadros.length;
@@ -686,11 +685,11 @@ async function verSat(i, suave = false) {
   await pintarBlob(c.blob, sig.a); if (bc) await pintarBlob(bc, sig.b, SAT_HUECO);
   if (yo !== satDibujo || !SATV) return;
   const capas = p => [p.capa, bc ? p.ctx : null].filter(Boolean);
-  capas(sig).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = suave ? 'opacity .35s linear' : 'none'; } l.setOpacity(.9); });
+  capas(sig).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = 'none'; } l.setOpacity(.9); });
   // la anterior se oculta siempre, salvo que haya vuelto a ser la visible: nunca quedan dos a la vez
   const ocultar = () => { if (!SATV || SATV[satVis] === vis) return; [vis.capa, bc ? vis.ctx : null].filter(Boolean).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); };
-  if (suave) setTimeout(ocultar, 380); else ocultar();
   satVis = 1 - satVis; satI = i;
+  ocultar();   // cambio directo, sin transición
   marcaSat(); pintarTiempo();
   if (!satTimer) detalleSat();
 }

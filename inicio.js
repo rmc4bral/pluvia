@@ -560,7 +560,10 @@ function aplicarCapa() {
   if (c.fija && S.t) { S.t = 0; pararPlay(); }
   pintarCapas(); pintarLeyenda(); pintarTiempo();
   // el satélite solo se vuelve a cargar si cambia el modo (satélite o nubes) o si sus imágenes ya son viejas
-  if (!esSat() || satModo !== S.capa || !satCuadros.length || Date.now() - satT0 > 10 * 60e3) satelite(esSat());
+  if (esSat() && satModo && satModo !== S.capa && satCuadros.length && Date.now() - satT0 <= 10 * 60e3) {
+    // de Satélite a Nubes (o al revés): las mismas imágenes con otra paleta, se repinta al instante
+    satModo = S.capa; verSat(satI); if (satDet) detalleSat();
+  } else if (!esSat() || satModo !== S.capa || !satCuadros.length || Date.now() - satT0 > 10 * 60e3) satelite(esSat());
   else if (mascara) mascara.setStyle({ fillOpacity: .18 });
   if (capaCalor) capaCalor.dibujar();
   if (capaAnim) capaAnim.campo();
@@ -623,20 +626,6 @@ function realceLienzo(x, w, h, modo = 'sat') {
   } catch (e) { /* se muestra tal cual */ }
 }
 /* cada cuadro de la secuencia llega del servidor (mismo sitio) y se realza acá */
-function realzar(url, modo, hueco, conLienzo) {
-  return new Promise(ok => {
-    const img = new Image(); img.decoding = 'async';
-    img.onload = () => {
-      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
-      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); realceLienzo(x, c.width, c.height, modo);
-      if (hueco) hueco(x, c.width, c.height);
-      // se guarda comprimida: 30 imágenes ocupan pocos MB en vez de cientos
-      c.toBlob(b => { ok(b ? { blob: b, w: c.width, h: c.height, canvas: conLienzo ? c : null } : null); if (!conLienzo) { c.width = c.height = 0; } }, 'image/webp', .9);
-    };
-    img.onerror = () => ok(null);
-    img.src = url;
-  });
-}
 /* capa con un lienzo ya pintado, ubicada como una imagen sobre el mapa */
 const LienzoOverlay = L.ImageOverlay.extend({
   _initImage() {
@@ -659,10 +648,10 @@ const SatDetalle = L.GridLayer.extend({
   }
 });
 let satCuadros = [], satTimer = null, satI = 0, satPedido = 0, SAT = null, satDet = null, satModo = null, satT0 = 0;
-const SAT_LISTO = new Map();   // imágenes ya coloreadas (comprimidas), por modo y hora: no se procesan dos veces
+const SAT_LISTO = new Map();   // imágenes originales (JPG del servidor) por hora: se colorean al mostrarlas, según el modo
 const modoSat = () => esSat() && satCuadros.length > 0;
 /* dos pares de lienzos (imagen principal + contexto) se alternan: en uno se dibuja la siguiente mientras se ve el otro */
-let SATV = null, satVis = 0, satDibujo = 0;
+let SATV = null, satVis = 0, satDibujo = 0, SAT_HUECO = null;
 function lienzosSat(lim, limC) {
   if (SATV) return SATV;
   const par = () => {
@@ -677,7 +666,14 @@ function detalleSat() {
   const c = satCuadros[satI]; if (!c || satTimer || !esSat()) return;
   satDet = new SatDetalle({ modo: S.capa, t: c.t.getTime(), pane: 'sat', minZoom: 6, maxNativeZoom: 7, maxZoom: 12, bounds: c.lim, opacity: .92, updateWhenIdle: true, keepBuffer: 1 }).addTo(map);
 }
-const pintarBlob = async (blob, cv) => { if (!blob) return false; const bm = await createImageBitmap(blob); if (cv.width !== bm.width || cv.height !== bm.height) { cv.width = bm.width; cv.height = bm.height; } const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height); x.drawImage(bm, 0, 0); bm.close(); return true; };
+const pintarBlob = async (blob, cv, hueco) => {
+  if (!blob) return false;
+  const bm = await createImageBitmap(blob);
+  if (cv.width !== bm.width || cv.height !== bm.height) { cv.width = bm.width; cv.height = bm.height; }
+  const x = cv.getContext('2d', { willReadFrequently: true }); x.clearRect(0, 0, cv.width, cv.height); x.drawImage(bm, 0, 0); bm.close();
+  realceLienzo(x, cv.width, cv.height, S.capa === 'nubes' ? 'nubes' : 'sat'); if (hueco) hueco(x, cv.width, cv.height);
+  return true;
+};
 /* muestra una imagen de la secuencia; en la animación, la nueva aparece por encima con un fundido corto
    y recién entonces se oculta la anterior: sin parpadeo ni aclarado */
 async function verSat(i, suave = false) {
@@ -687,7 +683,7 @@ async function verSat(i, suave = false) {
   const vis = SATV[satVis], sig = SATV[1 - satVis];
   // si los costados de esta hora todavía no llegaron, se usan los más cercanos que ya estén
   const bc = c.blobCtx || (satCuadros.slice().sort((a, b) => Math.abs(a.t - c.t) - Math.abs(b.t - c.t)).find(x => x.blobCtx) || {}).blobCtx;
-  await pintarBlob(c.blob, sig.a); if (bc) await pintarBlob(bc, sig.b);
+  await pintarBlob(c.blob, sig.a); if (bc) await pintarBlob(bc, sig.b, SAT_HUECO);
   if (yo !== satDibujo || !SATV) return;
   const capas = p => [p.capa, bc ? p.ctx : null].filter(Boolean);
   capas(sig).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = suave ? 'opacity .35s linear' : 'none'; } l.setOpacity(.9); });
@@ -725,6 +721,7 @@ async function satelite(on) {
   if (yo !== satPedido) return;
   if (!SAT || !SAT.cuadros || !SAT.cuadros.length) { ley('Satélite no disponible en este momento'); return; }
   for (const k of [...SAT_LISTO.keys()]) if (!SAT.cuadros.includes(+k.replace(/^\D+/, ''))) SAT_LISTO.delete(k);
+  SAT_HUECO = null;
   const lim = L.latLngBounds([SAT.lat[0], SAT.lng[0]], [SAT.lat[1], SAT.lng[1]]);
   const limC = SAT.ctx ? L.latLngBounds([SAT.ctx.lat[0], SAT.ctx.lng[0]], [SAT.ctx.lat[1], SAT.ctx.lng[1]]) : null;
   lienzosSat(lim, limC);
@@ -735,9 +732,14 @@ async function satelite(on) {
     const x0 = Math.ceil(X(SAT.lng[0])) + 1, x1 = Math.floor(X(SAT.lng[1])) - 1, y0 = Math.ceil(Y(SAT.lat[1])) + 1, y1 = Math.floor(Y(SAT.lat[0])) - 1;
     x.clearRect(x0, y0, x1 - x0, y1 - y0);
   };
+  SAT_HUECO = hueco;
+  // se guarda la imagen original tal como llega del servidor; colorearla es rápido y se hace al mostrarla
   const pedir = async (t, ctx) => {
-    const clave = (ctx ? 'ctx' : '') + S.capa + t; let r = SAT_LISTO.get(clave);
-    if (!r) { r = await realzar(`api.php?accion=satImagen${ctx ? '&r=ctx' : ''}&t=${t}`, S.capa, ctx ? hueco : null); if (r) SAT_LISTO.set(clave, r); }
+    const clave = (ctx ? 'ctx' : 'img') + t; let r = SAT_LISTO.get(clave);
+    if (!r) {
+      try { const res = await fetch(`api.php?accion=satImagen${ctx ? '&r=ctx' : ''}&t=${t}`); const b = res.ok ? await res.blob() : null; r = b && /^image\//.test(b.type || 'image/') && b.size > 1000 ? { blob: b } : null; } catch (e) { r = null; }
+      if (r) SAT_LISTO.set(clave, r);
+    }
     return r;
   };
   // un cuadro: imagen principal y contexto, comprimidos; se ubica en orden por hora sin perder la imagen que se está viendo

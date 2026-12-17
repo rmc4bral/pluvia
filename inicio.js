@@ -685,12 +685,14 @@ async function verSat(i, suave = false) {
   i = (i + satCuadros.length) % satCuadros.length;
   const c = satCuadros[i], yo = ++satDibujo;
   const vis = SATV[satVis], sig = SATV[1 - satVis];
-  await pintarBlob(c.blob, sig.a); if (c.blobCtx) await pintarBlob(c.blobCtx, sig.b);
+  // si los costados de esta hora todavía no llegaron, se usan los más cercanos que ya estén
+  const bc = c.blobCtx || (satCuadros.slice().sort((a, b) => Math.abs(a.t - c.t) - Math.abs(b.t - c.t)).find(x => x.blobCtx) || {}).blobCtx;
+  await pintarBlob(c.blob, sig.a); if (bc) await pintarBlob(bc, sig.b);
   if (yo !== satDibujo || !SATV) return;
-  const capas = p => [p.capa, c.blobCtx ? p.ctx : null].filter(Boolean);
+  const capas = p => [p.capa, bc ? p.ctx : null].filter(Boolean);
   capas(sig).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = suave ? 'opacity .22s linear' : 'none'; } l.setOpacity(.9); });
-  if (!c.blobCtx && sig.ctx) sig.ctx.setOpacity(vis.ctx ? vis.ctx.options.opacity : 0);
-  const ocultar = () => { if (yo !== satDibujo) return; [vis.capa, c.blobCtx ? vis.ctx : null].filter(Boolean).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); };
+  // la anterior se oculta siempre, salvo que haya vuelto a ser la visible: nunca quedan dos a la vez
+  const ocultar = () => { if (!SATV || SATV[satVis] === vis) return; [vis.capa, bc ? vis.ctx : null].filter(Boolean).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); };
   if (suave) setTimeout(ocultar, 240); else ocultar();
   satVis = 1 - satVis; satI = i;
   marcaSat(); pintarTiempo();
@@ -740,16 +742,16 @@ async function satelite(on) {
   };
   // un cuadro: imagen principal y contexto, comprimidos; se ubica en orden por hora sin perder la imagen que se está viendo
   const cuadro = async t => {
-    const [r, rc] = await Promise.all([pedir(t, false), limC ? pedir(t, true) : null]);
+    const r = await pedir(t, false);
     if (yo !== satPedido || !r) return;
     const actual = satCuadros[satI];
-    const c = { t: new Date(t), blob: r.blob, blobCtx: rc ? rc.blob : null, lim };
+    const c = { t: new Date(t), blob: r.blob, blobCtx: null, lim };
     satCuadros.push(c); satCuadros.sort((a, b) => a.t - b.t);
     if (actual) satI = satCuadros.indexOf(actual);
     if (satCuadros.length === 1) await verSat(0); else pintarTiempo();
-    if (!satTimer && !satPausado && satCuadros.length >= 3 && !matchMedia('(prefers-reduced-motion: reduce)').matches) animarSat();
+    if (!satTimer && !satPausado && satCuadros.length >= 3) animarSat();
   };
-  // 1) la última imagen, que es la que se ve primero; 2) el resto, de a tres a la vez
+  // 1) la última imagen; 2) el resto de la secuencia, de a tres a la vez; 3) recién después, los costados (contexto)
   const orden = SAT.cuadros.slice().reverse();
   await cuadro(orden[0]);
   if (yo !== satPedido) return;
@@ -757,7 +759,12 @@ async function satelite(on) {
   const cola = orden.slice(1);
   const trabajador = async () => { while (cola.length && yo === satPedido) await cuadro(cola.shift()); };
   await Promise.all([trabajador(), trabajador(), trabajador()]);
-  if (yo === satPedido && !satTimer) verSat(satI);
+  if (yo !== satPedido) return;
+  if (!satTimer) verSat(satI);
+  if (!limC) return;
+  const colaC = satCuadros.slice().reverse();
+  const trabC = async () => { while (colaC.length && yo === satPedido) { const c = colaC.shift(); const rc = await pedir(c.t.getTime(), true); if (rc) c.blobCtx = rc.blob; } };
+  await Promise.all([trabC(), trabC()]);
 }
 /* imagen principal coloreada de la hora que se ve (para la imagen para compartir) */
 async function lienzoSatActual() {
@@ -790,7 +797,7 @@ function pintarTiempo() {
     $('#tMan').style.left = pct + '%'; $('#tRel').style.width = pct + '%';
     pi.setAttribute('aria-valuemax', String(n - 1)); pi.setAttribute('aria-valuenow', String(satI)); pi.setAttribute('aria-valuetext', c ? horaSat(c) : '');
     pi.querySelectorAll('span').forEach(x => x.remove()); delete pi.dataset.marcas;
-    pi.insertAdjacentHTML('beforeend', satCuadros.map((q, k) => q.t.getUTCMinutes() === 0 || k === n - 1 ? `<span style="left:${(n > 1 ? k / (n - 1) * 100 : 100).toFixed(2)}%">${horaSat(q)}</span>` : '').join(''));
+    pi.insertAdjacentHTML('beforeend', satCuadros.map((q, k) => true ? `<span style="left:${(n > 1 ? k / (n - 1) * 100 : 100).toFixed(2)}%">${horaSat(q)}</span>` : '').join(''));
     $('#tPlay use').setAttribute('href', satTimer ? '#i-pause' : '#i-play');
     $('#tPlay').setAttribute('aria-label', satTimer ? 'Pausar el satélite' : 'Reproducir las últimas 2 h del satélite');
     return;

@@ -308,3 +308,19 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 
 /* las zonas del mapa no muestran el recuadro de foco del navegador al tocarlas */
 .leaflet-interactive:focus,.leaflet-container path:focus,.leaflet-marker-icon:focus{outline:none}
+
+/* leyenda del satélite: tamaño fijo y llave de predicción */
+.i-ley:has(.ia-sw){width:600px;justify-content:space-between}
+.i-ley:has(.ia-sw) b{flex:none;width:178px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.i-ley:has(.ia-sw) .esc{flex:1;width:auto;min-width:0}
+.i-ley.pred b{color:#c9a8ff}
+.ia-sw{flex:none;display:inline-flex;align-items:center;gap:8px;padding-left:12px;border-left:1px solid var(--line);color:var(--mut);font-size:var(--f1);font-weight:500;white-space:nowrap}
+.ia-sw i{position:relative;width:30px;height:17px;border-radius:9px;background:rgba(255,255,255,.18);transition:background .15s}
+.ia-sw i::after{content:'';position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:transform .15s}
+.ia-sw.on{color:var(--ink)}
+.ia-sw.on i{background:#9b6bff}
+.ia-sw.on i::after{transform:translateX(13px)}
+.t-pred{position:absolute;top:9px;height:4px;border-radius:2px;background:repeating-linear-gradient(90deg,#9b6bff 0 6px,rgba(155,107,255,.45) 6px 10px)}
+.i-tiempo.en-pred .i-t-man{box-shadow:0 0 0 4px rgba(155,107,255,.45)}
+.i-tiempo.en-pred .i-t-hora small{color:#c9a8ff}
+@media (max-width:900px){.i-ley:has(.ia-sw){width:auto}.i-ley:has(.ia-sw) b{width:auto;max-width:34vw}.ia-sw span{display:none}}

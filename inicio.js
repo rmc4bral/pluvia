@@ -567,7 +567,9 @@ function pintarLeyenda() {
     l.innerHTML = `<b>${esc(c.tit)} <small>${esc(c.u)}</small></b><div class="esc"><div class="barra" style="background:linear-gradient(90deg,${grad})"></div><div class="marcas num">${c.marcas.map(m => `<span style="left:${pos(m)}%">${String(m).replace('.', ',')}</span>`).join('')}</div></div>${c.k === 'lluvia' ? '<span class="al"><svg class="rayo"><use href="#i-bolt"/></svg>Tormenta eléctrica</span>' : ''}`;
   } else if (esSat(c.k)) {
     const m = c.k === 'sat' ? '<span style="left:8%">Nubes</span><span style="left:46%">Tormenta</span><span style="left:92%">Severa</span>' : '<span style="left:8%">Bajas</span><span style="left:92%">Altas</span>';
-    l.innerHTML = `<b>${esc(c.tit)}</b><div class="esc"><div class="barra" style="background:${ESC_LEY[c.k]}"></div><div class="marcas">${m}</div></div>`;
+    l.innerHTML = `<b>${esc(c.tit)}</b><div class="esc"><div class="barra" style="background:${ESC_LEY[c.k]}"></div><div class="marcas">${m}</div></div>
+      <button class="ia-sw${IA.on ? ' on' : ''}" role="switch" aria-checked="${IA.on}" title="Proyecta el movimiento de las nubes hacia adelante"><span>Predicción IA</span><i></i></button>`;
+    l.querySelector('.ia-sw').onclick = () => cambiarIA(!IA.on);
   } else l.innerHTML = `<b>${esc(c.tit)}</b>`;
 }
 function aplicarCapa() {
@@ -627,7 +629,7 @@ function lienzosSat(lim, limC) {
 function quitarLienzosSat() { if (!SATV) return; SATV.forEach(p => { map.removeLayer(p.capa); if (p.ctx) map.removeLayer(p.ctx); p.a.width = p.b.width = 0; }); SATV = null; }
 function detalleSat() {
   if (satDet) { map.removeLayer(satDet); satDet = null; }
-  const c = satCuadros[satI]; if (!c || satTimer || !esSat()) return;
+  const c = satCuadros[satI]; if (!c || c.pred || satTimer || !esSat()) return;
   satDet = new SatDetalle({ modo: S.capa, t: c.t.getTime(), pane: 'sat', minZoom: 6, maxNativeZoom: 7, maxZoom: 12, bounds: c.lim, opacity: .92, updateWhenIdle: true, keepBuffer: 1 }).addTo(map);
 }
 const pintarBlob = async (blob, cv, hueco) => {
@@ -727,8 +729,9 @@ async function satelite(on) {
   await Promise.all([trabajador(), trabajador(), trabajador()]);
   if (yo !== satPedido) return;
   if (!satTimer) verSat(satI);
+  predecir();
   if (!limC) return;
-  const colaC = satCuadros.slice().reverse();
+  const colaC = satCuadros.filter(c => !c.pred).reverse();
   const trabC = async () => { while (colaC.length && yo === satPedido) { const c = colaC.shift(); const rc = await pedir(c.t.getTime(), true); if (rc) c.blobCtx = rc.blob; } };
   await Promise.all([trabC(), trabC()]);
 }
@@ -737,10 +740,101 @@ async function lienzoSatActual() {
   const c = satCuadros[satI]; if (!c) return null;
   const cv = document.createElement('canvas'); await pintarBlob(c.blob, cv); return cv;
 }
+/* ---------- predicción por IA del satélite (pronóstico inmediato por movimiento de nubes) ----------
+   1) Se pasan las imágenes observadas a un valor de frío (0 despejado … 1 tope de tormenta).
+   2) Se mide cuánto y hacia dónde se movieron las nubes en los últimos 30 min, por bloques (búsqueda del mejor encaje).
+   3) Se proyecta la última imagen hacia adelante con ese movimiento, de a 10 minutos.
+   4) Antes de mostrarla, se prueba el método con el pasado: se predice la última imagen observada desde las anteriores
+      y se compara con lo que realmente pasó. Ese acierto decide el horizonte: 1 h, o 2 h solo si el acierto es muy alto. */
+const IA = { on: (() => { try { return localStorage.getItem('pluvia.ia') !== '0'; } catch (e) { return true; } })(), acierto: null, horas: 0, calc: 0 };
+const esperar = () => new Promise(r => setTimeout(r, 0));
+async function frioDe(blob, esc) {
+  const bm = await createImageBitmap(blob), w = Math.round(bm.width / esc), h = Math.round(bm.height / esc);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bm, 0, 0, w, h); bm.close();
+  const p = x.getImageData(0, 0, w, h).data, F = window.PluviaSat.FRIO, o = new Float32Array(w * h);
+  for (let i = 0, k = 0; i < p.length; i += 4, k++) o[k] = p[i + 3] ? F[((p[i] >> 3) << 10) | ((p[i + 1] >> 3) << 5) | (p[i + 2] >> 3)] / 255 : 0;
+  return { w, h, d: o };
+}
+/* movimiento por bloques entre dos imágenes separadas «pasos» × 10 min; devuelve px por paso de 10 min en la grilla reducida */
+async function movimiento(A, B, pasos) {
+  const { w, h } = A, BL = 12, R = 7, gw = Math.ceil(w / BL), gh = Math.ceil(h / BL), U = new Float32Array(gw * gh), V = new Float32Array(gw * gh), ok = new Uint8Array(gw * gh);
+  for (let by = 0; by < gh; by++) {
+    for (let bx = 0; bx < gw; bx++) {
+      const x0 = bx * BL, y0 = by * BL;
+      let s = 0, s2 = 0, n = 0;
+      for (let y = y0; y < Math.min(h, y0 + BL); y++) for (let x = x0; x < Math.min(w, x0 + BL); x++) { const v = A.d[y * w + x]; s += v; s2 += v * v; n++; }
+      if (!n || s / n < .2 || s2 / n - (s / n) ** 2 < .002) continue;   // sin nubes o sin textura: no se puede medir
+      let mejor = 1e9, du = 0, dv = 0;
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        let e = 0;
+        for (let y = y0; y < y0 + BL && e < mejor; y += 2) { const yy = y + dy; if (yy < 0 || yy >= h || y >= h) { e += 1; continue; } for (let x = x0; x < x0 + BL; x += 2) { const xx = x + dx; if (xx < 0 || xx >= w || x >= w) { e += 1; continue; } e += Math.abs(A.d[y * w + x] - B.d[yy * w + xx]); } }
+        if (e < mejor) { mejor = e; du = dx; dv = dy; }
+      }
+      const k = by * gw + bx; U[k] = du / pasos; V[k] = dv / pasos; ok[k] = 1;
+    }
+    if (by % 6 === 0) await esperar();
+  }
+  // donde no se pudo medir, se completa con el promedio de los vecinos; después se suaviza
+  for (let it = 0; it < 6; it++) for (let k = 0; k < gw * gh; k++) { if (ok[k]) continue; const x = k % gw, y = (k / gw) | 0; let su = 0, sv = 0, m = 0; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + a, yy = y + b; if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue; const j = yy * gw + xx; if (ok[j]) { su += U[j]; sv += V[j]; m++; } } if (m) { U[k] = su / m; V[k] = sv / m; ok[k] = 2; } }
+  for (let it = 0; it < 2; it++) { const u2 = U.slice(), v2 = V.slice(); for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { let su = 0, sv = 0, m = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const xx = x + a, yy = y + b; if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue; su += u2[yy * gw + xx]; sv += v2[yy * gw + xx]; m++; } U[y * gw + x] = su / m; V[y * gw + x] = sv / m; } }
+  return { gw, gh, BL, U, V };
+}
+/* proyecta una imagen «pasos» × 10 min hacia adelante (cada píxel toma el valor de donde venía la nube) */
+function avanzar(A, M, pasos) {
+  const { w, h, d } = A, o = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const gx = Math.min(M.gw - 1, (x / M.BL) | 0), gy = Math.min(M.gh - 1, (y / M.BL) | 0), k = gy * M.gw + gx;
+    const sx = Math.round(x - M.U[k] * pasos), sy = Math.round(y - M.V[k] * pasos);
+    o[y * w + x] = sx >= 0 && sy >= 0 && sx < w && sy < h ? d[sy * w + sx] : 0;
+  }
+  return { w, h, d: o };
+}
+/* acierto: coincidencia de nubes altas y topes (frío > 0,45) entre lo predicho y lo observado */
+function aciertoDe(P, O) {
+  let a = 0, f = 0, e = 0;
+  for (let i = 0; i < P.d.length; i++) { const p = P.d[i] > .45, o = O.d[i] > .45; if (p && o) a++; else if (p) f++; else if (o) e++; }
+  return a + f + e ? a / (a + f + e) : 0;
+}
+async function predecir() {
+  const yo = ++IA.calc, sp = satPedido;
+  satCuadros = satCuadros.filter(c => !c.pred); satI = Math.min(satI, satCuadros.length - 1);
+  if (!IA.on || satCuadros.length < 5) { pintarTiempo(); marcaSat(); return; }
+  const obs = satCuadros.slice(-5), ESC = 2;
+  const F = [];
+  for (const c of obs) { F.push(await frioDe(c.blob, ESC)); if (yo !== IA.calc) return; }
+  // prueba con el pasado: la última observada, predicha desde las anteriores
+  const Mp = await movimiento(F[0], F[3], 3); if (yo !== IA.calc) return;
+  IA.acierto = aciertoDe(avanzar(F[3], Mp, 1), F[4]);
+  IA.horas = IA.acierto >= .85 ? 2 : 1;
+  const M = await movimiento(F[1], F[4], 3); if (yo !== IA.calc) return;
+  const ult = obs[obs.length - 1], cv = document.createElement('canvas');
+  const bmU = await createImageBitmap(ult.blob); cv.width = bmU.width; cv.height = bmU.height; bmU.close();
+  const x = cv.getContext('2d');
+  for (let k = 1; k <= IA.horas * 6; k++) {
+    const P = avanzar(F[4], M, k), img = x.createImageData(cv.width, cv.height), q = img.data;
+    // de la grilla reducida al tamaño real; el valor de frío se guarda como gris (la paleta lo colorea al mostrarlo)
+    for (let y = 0; y < cv.height; y++) for (let xx = 0; xx < cv.width; xx++) { const v = P.d[Math.min(P.h - 1, (y / ESC) | 0) * P.w + Math.min(P.w - 1, (xx / ESC) | 0)], i = (y * cv.width + xx) * 4, g = Math.round(v * 255); q[i] = q[i + 1] = q[i + 2] = g; q[i + 3] = g ? 255 : 0; }
+    x.putImageData(img, 0, 0);
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    if (yo !== IA.calc || !IA.on || sp !== satPedido) return;
+    satCuadros.push({ t: new Date(ult.t.getTime() + k * 600e3), blob, blobCtx: null, lim: ult.lim, pred: k });
+    await esperar();
+  }
+  pintarTiempo(); marcaSat();
+}
+function cambiarIA(on) {
+  IA.on = on; try { localStorage.setItem('pluvia.ia', on ? '1' : '0'); } catch (e) { /* sin almacenamiento */ }
+  if (!on) { const actual = satCuadros[satI]; satCuadros = satCuadros.filter(c => !c.pred); if (actual && actual.pred) verSat(satCuadros.length - 1); else satI = Math.max(0, satCuadros.indexOf(actual)); }
+  pintarLeyenda(); marcaSat(); pintarTiempo();
+  if (on) predecir();
+}
 const horaSat = c => c.t.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' });
 function marcaSat() {
   const c = satCuadros[satI]; if (!c) return;
-  const el = $('#leyenda b'); if (el) el.innerHTML = `${S.capa === 'nubes' ? 'Nubes' : 'Satélite infrarrojo'} <small class="num">${horaSat(c)}${satI === satCuadros.length - 1 ? ' · última' : ''}</small>`;
+  const ultObs = satCuadros.filter(q => !q.pred).length - 1;
+  const el = $('#leyenda b'); if (el) el.innerHTML = c.pred ? `Predicción IA <small class="num">${horaSat(c)} · +${c.pred * 10} min</small>` : `${S.capa === 'nubes' ? 'Nubes' : 'Satélite infrarrojo'} <small class="num">${horaSat(c)}${satI === ultObs ? ' · última' : ''}</small>`;
+  $('#leyenda').classList.toggle('pred', !!c.pred);
 }
 
 /* ---------- línea de tiempo: ahora y las próximas horas ---------- */
@@ -758,17 +852,20 @@ function pintarTiempo() {
     // con satélite, la línea recorre las imágenes de las últimas 2 h: se puede pausar y elegir una
     const n = Math.max(1, satCuadros.length), c = satCuadros[satI];
     $('#tiempo').classList.remove('fija'); $('#tiempo').classList.add('sat');
-    $('#tHora').innerHTML = c ? `<b>${horaSat(c)}</b><small>${satI === n - 1 ? 'última' : '-' + Math.round((satCuadros[n - 1].t - c.t) / 60e3) + ' min'}</small>` : '<b>Satélite</b>';
+    const ultO = satCuadros.filter(q => !q.pred).length - 1, tU = satCuadros[ultO] ? satCuadros[ultO].t : null;
+    $('#tHora').innerHTML = c ? `<b>${horaSat(c)}</b><small>${c.pred ? 'predicción +' + c.pred * 10 + ' min' : satI === ultO ? 'última' : '-' + Math.round((tU - c.t) / 60e3) + ' min'}</small>` : '<b>Satélite</b>';
+    $('#tiempo').classList.toggle('en-pred', !!(c && c.pred));
     const pct = n > 1 ? satI / (n - 1) * 100 : 100;
     $('#tMan').style.left = pct + '%'; $('#tRel').style.width = pct + '%';
     pi.setAttribute('aria-valuemax', String(n - 1)); pi.setAttribute('aria-valuenow', String(satI)); pi.setAttribute('aria-valuetext', c ? horaSat(c) : '');
-    pi.querySelectorAll('span').forEach(x => x.remove()); delete pi.dataset.marcas;
+    pi.querySelectorAll('span,.t-pred').forEach(x => x.remove()); delete pi.dataset.marcas;
+    if (ultO < n - 1 && n > 1) pi.insertAdjacentHTML('beforeend', `<em class="t-pred" style="left:${(ultO / (n - 1) * 100).toFixed(2)}%;right:0" title="Predicción IA · acierto medido ${Math.round((IA.acierto || 0) * 100)}%"></em>`);
     pi.insertAdjacentHTML('beforeend', satCuadros.map((q, k) => true ? `<span style="left:${(n > 1 ? k / (n - 1) * 100 : 100).toFixed(2)}%">${horaSat(q)}</span>` : '').join(''));
     $('#tPlay use').setAttribute('href', satTimer ? '#i-pause' : '#i-play');
     $('#tPlay').setAttribute('aria-label', satTimer ? 'Pausar el satélite' : 'Reproducir las últimas 2 h del satélite');
     return;
   }
-  if ($('#tiempo').classList.contains('sat')) { $('#tiempo').classList.remove('sat'); pi.querySelectorAll('span').forEach(x => x.remove()); delete pi.dataset.marcas; }
+  if ($('#tiempo').classList.contains('sat')) { $('#tiempo').classList.remove('sat', 'en-pred'); pi.querySelectorAll('span,.t-pred').forEach(x => x.remove()); delete pi.dataset.marcas; }
   const n = nHoras(), fija = capaDe(S.capa).fija, e = etiquetaHora(S.t);
   $('#tiempo').classList.toggle('fija', !!fija);
   $('#tHora').innerHTML = fija ? `<b>Ahora</b>` : `<b>${e.a}</b>${e.b ? `<small>${e.b}</small>` : ''}`;
@@ -1117,7 +1214,7 @@ async function iniciar() {
   if (S.lugarUrl) elegirLugar(S.lugarUrl); else encuadrarSel();
   ubicar(false);
   setInterval(refrescar, 15 * 60e3);
-  window.__inicio = { anim: () => capaAnim, sat: () => satCuadros.map(c => c.t.toISOString()), satLienzo: () => SATV ? SATV[satVis].a : null, S, elegir, irHora, OBS: () => OBS, prox: () => prox24(puntoRef()), compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
+  window.__inicio = { IA: () => IA, anim: () => capaAnim, sat: () => satCuadros.filter(c => !c.pred).map(c => c.t.toISOString()), satTodos: () => satCuadros.length, satLienzo: () => SATV ? SATV[satVis].a : null, S, elegir, irHora, OBS: () => OBS, prox: () => prox24(puntoRef()), compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
 }
 iniciar();
 })();

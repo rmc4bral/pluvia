@@ -56,5 +56,5 @@ function realceLienzo(x, w, h, modo = 'sat') {
   } catch (e) { /* se muestra tal cual */ }
 }
 /* cada cuadro de la secuencia llega del servidor (mismo sitio) y se realza acá */
-window.PluviaSat = { LUT_SAL, ESC_LEY, realceLienzo };
+window.PluviaSat = { LUT_SAL, ESC_LEY, realceLienzo, FRIO };
 })();

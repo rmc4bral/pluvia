@@ -559,7 +559,9 @@ function aplicarCapa() {
   const c = capaDe(S.capa);
   if (c.fija && S.t) { S.t = 0; pararPlay(); }
   pintarCapas(); pintarLeyenda(); pintarTiempo();
-  satelite(esSat());
+  // el satélite solo se vuelve a cargar si cambia el modo (satélite o nubes) o si sus imágenes ya son viejas
+  if (!esSat() || satModo !== S.capa || !satCuadros.length || Date.now() - satT0 > 10 * 60e3) satelite(esSat());
+  else if (mascara) mascara.setStyle({ fillOpacity: .18 });
   if (capaCalor) capaCalor.dibujar();
   if (capaAnim) capaAnim.campo();
   pintarEtiquetas(); pintarEstaciones();
@@ -655,7 +657,7 @@ const SatDetalle = L.GridLayer.extend({
     return c;
   }
 });
-let satCuadros = [], satTimer = null, satI = 0, satPedido = 0, SAT = null, satDet = null;
+let satCuadros = [], satTimer = null, satI = 0, satPedido = 0, SAT = null, satDet = null, satModo = null, satT0 = 0;
 const SAT_LISTO = new Map();   // imágenes ya realzadas, por hora: no se procesan dos veces
 const modoSat = () => esSat() && satCuadros.length > 0;
 function detalleSat() {
@@ -687,6 +689,7 @@ async function satelite(on) {
   if (satDet) { map.removeLayer(satDet); satDet = null; }
   satCuadros.forEach(c => { map.removeLayer(c.capa); if (c.ctx) map.removeLayer(c.ctx); }); satCuadros = [];
   if (mascara) mascara.setStyle({ fillOpacity: on ? .18 : .6 });
+  satModo = on ? S.capa : null; satT0 = Date.now();
   if (!on) { pintarTiempo(); return; }
   const ley = t => { const el = $('#leyenda b'); if (el) el.textContent = t; };
   ley('Satélite · cargando la última imagen…');
@@ -1107,6 +1110,7 @@ async function iniciar() {
   capaCalor = new CapaCalor(); capaCalor.addTo(map);
   capaAnim = new CapaAnim(); capaAnim.addTo(map);
   elegir(S.sel, S.sel.tipo !== 'pais');
+  if (esSat()) satelite(true);   // el satélite no espera al pronóstico: es lo primero que se ve
   await refrescar();
   if (S.lugarUrl) elegirLugar(S.lugarUrl); else encuadrarSel();
   ubicar(false);

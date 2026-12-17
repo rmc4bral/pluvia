@@ -623,17 +623,27 @@ function realceLienzo(x, w, h, modo = 'sat') {
 /* cada cuadro de la secuencia llega del servidor (mismo sitio) y se realza acá */
 function realzar(url, modo, hueco) {
   return new Promise(ok => {
-    const img = new Image();
+    const img = new Image(); img.decoding = 'async';
     img.onload = () => {
       const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
       const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); realceLienzo(x, c.width, c.height, modo);
       if (hueco) hueco(x, c.width, c.height);
-      c.toBlob(b => ok(b ? { url: URL.createObjectURL(b), canvas: c } : null), 'image/png');
+      ok({ canvas: c });   // el lienzo se usa directo sobre el mapa: sin volver a codificar la imagen
     };
     img.onerror = () => ok(null);
     img.src = url;
   });
 }
+/* capa con un lienzo ya pintado, ubicada como una imagen sobre el mapa */
+const LienzoOverlay = L.ImageOverlay.extend({
+  _initImage() {
+    const el = this._image = this._url;
+    L.DomUtil.addClass(el, 'leaflet-image-layer');
+    if (this._zoomAnimated) L.DomUtil.addClass(el, 'leaflet-zoom-animated');
+    if (this.options.className) L.DomUtil.addClass(el, this.options.className);
+    el.onselectstart = L.Util.falseFn; el.onmousemove = L.Util.falseFn;
+  }
+});
 /* detalle: al acercarse (zoom 6 o más) se piden teselas nítidas solo de la imagen que se está viendo */
 const SatDetalle = L.GridLayer.extend({
   createTile(co, hecho) {
@@ -683,37 +693,44 @@ async function satelite(on) {
   try { SAT = await (await fetch('api.php?accion=satLista', { cache: 'no-store' })).json(); } catch (e) { SAT = null; }
   if (yo !== satPedido) return;
   if (!SAT || !SAT.cuadros || !SAT.cuadros.length) { ley('Satélite no disponible en este momento'); return; }
-  for (const [k, r] of SAT_LISTO) if (!SAT.cuadros.includes(+k.replace(/^\D+/, ''))) { URL.revokeObjectURL(r.url); SAT_LISTO.delete(k); }
+  for (const k of [...SAT_LISTO.keys()]) if (!SAT.cuadros.includes(+k.replace(/^\D+/, ''))) SAT_LISTO.delete(k);
   const lim = L.latLngBounds([SAT.lat[0], SAT.lng[0]], [SAT.lat[1], SAT.lng[1]]);
-  // primero la última imagen (se ve enseguida, con detalle), después el resto de la secuencia
-  for (const t of SAT.cuadros.slice().reverse()) {
-    const clave = S.capa + t; let r = SAT_LISTO.get(clave);
-    if (!r) { r = await realzar(`api.php?accion=satImagen&t=${t}`, S.capa); if (r) SAT_LISTO.set(clave, r); }
-    if (yo !== satPedido) return;
-    if (!r) continue;
-    const capa = L.imageOverlay(r.url, lim, { pane: 'sat', opacity: 0, className: 'sat-cuadro', interactive: false }).addTo(map);
-    satCuadros.unshift({ capa, t: new Date(t), url: r.url, canvas: r.canvas, lim });
-    verSat(satCuadros.length - 1);
-  }
+  const limC = SAT.ctx ? L.latLngBounds([SAT.ctx.lat[0], SAT.ctx.lng[0]], [SAT.ctx.lat[1], SAT.ctx.lng[1]]) : null;
+  // el contexto deja vacío el rectángulo de la imagen principal: si no, las nubes se ven dos veces y aparece un borde
+  const mx = g => g * Math.PI / 180, my = l => Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360));
+  const hueco = (x, w, h) => {
+    const X = g => (mx(g) - mx(SAT.ctx.lng[0])) / (mx(SAT.ctx.lng[1]) - mx(SAT.ctx.lng[0])) * w, Y = l => (my(SAT.ctx.lat[1]) - my(l)) / (my(SAT.ctx.lat[1]) - my(SAT.ctx.lat[0])) * h;
+    const x0 = Math.ceil(X(SAT.lng[0])) + 1, x1 = Math.floor(X(SAT.lng[1])) - 1, y0 = Math.ceil(Y(SAT.lat[1])) + 1, y1 = Math.floor(Y(SAT.lat[0])) - 1;
+    x.clearRect(x0, y0, x1 - x0, y1 - y0);
+  };
+  const pedir = async (t, ctx) => {
+    const clave = (ctx ? 'ctx' : '') + S.capa + t; let r = SAT_LISTO.get(clave);
+    if (!r) { r = await realzar(`api.php?accion=satImagen${ctx ? '&r=ctx' : ''}&t=${t}`, S.capa, ctx ? hueco : null); if (r) SAT_LISTO.set(clave, r); }
+    return r;
+  };
+  // un cuadro: imagen principal y contexto; se ubica en orden por hora sin perder la imagen que se está viendo
+  const cuadro = async t => {
+    const r = await pedir(t, false); if (yo !== satPedido || !r) return;
+    const actual = satCuadros[satI];
+    const c = { capa: new LienzoOverlay(r.canvas, lim, { pane: 'sat', opacity: 0, className: 'sat-cuadro', interactive: false }).addTo(map), t: new Date(t), canvas: r.canvas, lim };
+    satCuadros.push(c); satCuadros.sort((a, b) => a.t - b.t);
+    if (actual) satI = satCuadros.indexOf(actual);
+    if (satCuadros.length === 1) verSat(0); else pintarTiempo();
+    if (limC) {
+      const rc = await pedir(t, true); if (yo !== satPedido || !rc) return;
+      c.ctx = new LienzoOverlay(rc.canvas, limC, { pane: 'satctx', opacity: satCuadros[satI] === c ? .9 : 0, className: 'sat-ctx', interactive: false }).addTo(map);
+    }
+  };
+  // 1) la última imagen, que es la que se ve primero; 2) el resto, de a dos a la vez, cuando la página ya respondió
+  const orden = SAT.cuadros.slice().reverse();
+  await cuadro(orden[0]);
+  if (yo !== satPedido) return;
   if (!satCuadros.length) { ley('Satélite no disponible en este momento'); return; }
-  verSat(satCuadros.length - 1);
-  // después, el contexto (resto del continente y el océano), de la última imagen hacia atrás
-  if (!SAT.ctx) return;
-  const limC = L.latLngBounds([SAT.ctx.lat[0], SAT.ctx.lng[0]], [SAT.ctx.lat[1], SAT.ctx.lng[1]]);
-  for (const c of satCuadros.slice().reverse()) {
-    const t = c.t.getTime(), clave = 'ctx' + S.capa + t; let r = SAT_LISTO.get(clave);
-    // el contexto deja vacío el rectángulo de la imagen principal: si no, las nubes se ven dos veces y aparece un borde
-    const mx = g => g * Math.PI / 180, my = l => Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360));
-    const hueco = (x, w, h) => {
-      const X = g => (mx(g) - mx(SAT.ctx.lng[0])) / (mx(SAT.ctx.lng[1]) - mx(SAT.ctx.lng[0])) * w, Y = l => (my(SAT.ctx.lat[1]) - my(l)) / (my(SAT.ctx.lat[1]) - my(SAT.ctx.lat[0])) * h;
-      const x0 = Math.ceil(X(SAT.lng[0])) + 1, x1 = Math.floor(X(SAT.lng[1])) - 1, y0 = Math.ceil(Y(SAT.lat[1])) + 1, y1 = Math.floor(Y(SAT.lat[0])) - 1;
-      x.clearRect(x0, y0, x1 - x0, y1 - y0);
-    };
-    if (!r) { r = await realzar(`api.php?accion=satImagen&r=ctx&t=${t}`, S.capa, hueco); if (r) SAT_LISTO.set(clave, r); }
-    if (yo !== satPedido) return;
-    if (!r) continue;
-    c.ctx = L.imageOverlay(r.url, limC, { pane: 'satctx', opacity: satCuadros[satI] === c ? .9 : 0, className: 'sat-ctx', interactive: false }).addTo(map);
-  }
+  await new Promise(r => (window.requestIdleCallback || setTimeout)(r, { timeout: 800 }));
+  const cola = orden.slice(1);
+  const trabajador = async () => { while (cola.length && yo === satPedido) await cuadro(cola.shift()); };
+  await Promise.all([trabajador(), trabajador()]);
+  if (yo === satPedido) { verSat(satCuadros.indexOf(satCuadros[satI]) >= 0 ? satI : satCuadros.length - 1); }
 }
 const horaSat = c => c.t.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' });
 function marcaSat() {

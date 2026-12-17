@@ -673,9 +673,9 @@ function verSat(i, suave = false) {
   const ant = satCuadros[satI], nue = satCuadros[i];
   const capas = c => [c.capa, c.ctx].filter(Boolean);
   if (suave && ant && ant !== nue) {
-    capas(nue).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = 'opacity .5s ease'; } l.setOpacity(.9); });
+    capas(nue).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = 'opacity .22s linear'; } l.setOpacity(.9); });
     clearTimeout(nue._ocultar);
-    nue._ocultar = setTimeout(() => satCuadros.forEach(c => { if (c !== satCuadros[satI]) capas(c).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); }), 520);
+    nue._ocultar = setTimeout(() => satCuadros.forEach(c => { if (c !== satCuadros[satI]) capas(c).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); }), 240);
   } else satCuadros.forEach(c => capas(c).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(c === nue ? .9 : 0); }));
   satI = i;
   marcaSat(); pintarTiempo();
@@ -689,9 +689,9 @@ function animarSat() {
   if (satDet) { map.removeLayer(satDet); satDet = null; }
   let pausa = 0;
   satTimer = setInterval(() => {
-    if (satI === satCuadros.length - 1 && pausa++ < 1) return;   // la última imagen queda un instante más
+    if (satI === satCuadros.length - 1 && pausa++ < 2) return;   // la última imagen queda un instante más
     pausa = 0; verSat(satI + 1, true);
-  }, 600);
+  }, 420);
   pintarTiempo();
 }
 async function satelite(on) {

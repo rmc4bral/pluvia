@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.74 · rodma.dev
+ * Pluvia v1.75 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.74 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.75 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -392,7 +392,7 @@ function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satel
 function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
 /* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
 function pedir(string $url, int $espera = 20): array {
-    $ua = 'Pluvia/1.74 (clima; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.75 (clima; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
@@ -512,6 +512,28 @@ if ($accion === 'satImagen' && $metodo === 'GET') {
     header('Cache-Control: public, max-age=86400, immutable');
     header('Content-Length: ' . filesize($f));
     readfile($f); exit;
+}
+
+/* lluvia estimada por satélite (NASA IMERG, cada 30 min): el servidor pide a GIBS la última imagen publicada
+   (sin hora = la más reciente) de la región y la guarda 30 minutos */
+function imerg_url(): string {
+    $b = sat_bbox();
+    return url_gibs_wms() . '?' . http_build_query(['SERVICE' => 'WMS', 'REQUEST' => 'GetMap', 'VERSION' => '1.3.0', 'LAYERS' => 'IMERG_Precipitation_Rate', 'STYLES' => '',
+        'CRS' => 'EPSG:3857', 'BBOX' => implode(',', array_map(fn($v) => round($v), $b)), 'WIDTH' => 800, 'HEIGHT' => (int)round(800 * ($b[3] - $b[1]) / ($b[2] - $b[0])), 'FORMAT' => 'image/png', 'TRANSPARENT' => 'TRUE']);
+}
+function imerg_archivo(): ?string {
+    $f = SAT_DIR . '/imerg.png';
+    if (file_exists($f) && filemtime($f) > time() - 1800) return $f;
+    $fp = @fopen($f . '.lock', 'c'); if ($fp) flock($fp, LOCK_EX);
+    clearstatcache(true, $f);
+    if (!file_exists($f) || filemtime($f) <= time() - 1800) { $r = pedir(imerg_url(), 30); if (es_imagen($r, 300)) sat_guardar($f, $r['cuerpo']); }
+    if ($fp) { flock($fp, LOCK_UN); fclose($fp); }
+    return file_exists($f) ? $f : null;
+}
+if ($accion === 'imergInfo' && $metodo === 'GET') { $f = imerg_archivo(); publico_salir(['ok' => (bool)$f, 'v' => $f ? filemtime($f) : 0, 'lng' => SAT_LNG, 'lat' => SAT_LAT], 300); }
+if ($accion === 'imerg' && $metodo === 'GET') {
+    $f = imerg_archivo(); if (!$f) salir(502, ['error' => 'Sin imagen de lluvia estimada']);
+    header('Content-Type: image/png'); header('Cache-Control: public, max-age=1800'); header('Content-Length: ' . filesize($f)); readfile($f); exit;
 }
 
 function url_meteo(): string { return getenv('PLUVIA_OPENMETEO') ?: 'https://api.open-meteo.com/v1/forecast'; }

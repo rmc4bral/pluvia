@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.74';
+const VERSION = '1.75';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -881,11 +881,15 @@ function capaSatelite() {
     })();
     return;
   }
-  const t = new Date(Date.now() - 6 * 3600e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 30) * 30, 0, 0);
-  const url = `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png`;
-  capaSat = L.tileLayer(url, { pane: 'sat', maxNativeZoom: 6, maxZoom: 19, opacity: .75, attribution: 'Satélite: NASA GIBS' });
-  capaSat.on('tileerror', () => { if (++satErr === 4) toast('La capa satelital no respondió. Abrí el satélite del SMN desde Capas.', 'err'); });
-  capaSat.addTo(map);
+  // lluvia estimada (NASA IMERG): la imagen la arma el servidor de Pluvia con el último dato publicado
+  (async () => {
+    try {
+      const j = await (await fetch('api.php?accion=imergInfo', { cache: 'no-store' })).json(); if (!j || !j.ok) throw 0;
+      if (pedido !== satPedidoApp || S.sat !== 'imerg') return;
+      capaSat = L.imageOverlay(`api.php?accion=imerg&v=${j.v}`, L.latLngBounds([j.lat[0], j.lng[0]], [j.lat[1], j.lng[1]]), { pane: 'sat', opacity: .8, interactive: false, attribution: 'Lluvia estimada: NASA IMERG' }).addTo(map);
+      capaSat.on('error', () => toast('La lluvia estimada no respondió en este momento.', 'err'));
+    } catch (e) { if (pedido === satPedidoApp) toast('La lluvia estimada no respondió en este momento.', 'err'); }
+  })();
 }
 
 /* ---- herramientas de edición ---- */
@@ -1599,7 +1603,8 @@ document.addEventListener('pointerdown', e => {
   cerrarPop();
 }, true);
 window.addEventListener('resize', () => { posPop(); });
-document.addEventListener('scroll', posPop, true);
+// al desplazarse dentro del propio menú no se recalcula su posición ni su tamaño
+document.addEventListener('scroll', e => { const p = $('#pop'); if (p && (e.target === p || p.contains(e.target))) return; posPop(); }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden && $('.usr-pan')) { $('#modal').hidden = true; return; } if (e.key === 'Escape') { if (V3.abierta && $('#pop').hidden) { if ($('#v3d').classList.contains('v3d-max')) { maxV3(); return; } if (!document.fullscreenElement) cerrarV3(); return; } if (!$('#pop').hidden) cerrarPop(); else if (S.tool) salirHerr(); else if (S.sel) cerrarFicha(); } });
 
 function abrirCal(anchor, o) {

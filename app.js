@@ -3,7 +3,7 @@
    clima Open-Meteo cada 20 min, importación KML/KMZ, guardado en api.php con respaldo local. */
 (() => {
 'use strict';
-const VERSION = '1.73';
+const VERSION = '1.74';
 
 /* ================= utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -699,7 +699,7 @@ function dibujarIsoyetas(cs, mmP) {
   });
 }
 /* ================= mapa ================= */
-let map, gLotes, gSect, gPluv, gDibujo, gYo, capaSat = null, satErr = 0;
+let map, gLotes, gSect, gPluv, gDibujo, gYo, capaSat = null, satErr = 0, satPedidoApp = 0;
 function iniciarMapa() {
   map = L.map('map', { zoomControl: false, zoomSnap: .25, worldCopyJump: true }).setView([-35.6, -61], 12);
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, maxNativeZoom: 18, attribution: 'Imágenes © Esri, Maxar', className: 'base-sat' }).addTo(map);
@@ -862,17 +862,28 @@ function renderOverlays() {
 }
 function capaSatelite() {
   if (capaSat) { map.removeLayer(capaSat); capaSat = null; }
+  const pedido = ++satPedidoApp;
   if (S.sat === 'none') return;
   satErr = 0;
-  let url, lvl, op;
   if (S.sat === 'goes') {
-    const t = new Date(Date.now() - 40 * 60e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 10) * 10, 0, 0);
-    url = `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_Band13_Clean_Infrared/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png`; lvl = 7; op = .55;
-  } else {
-    const t = new Date(Date.now() - 6 * 3600e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 30) * 30, 0, 0);
-    url = `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png`; lvl = 6; op = .75;
+    // la misma imagen que la página de inicio: la arma el servidor (NOAA) y se colorea con la paleta de Pluvia
+    (async () => {
+      try {
+        const L0 = await (await fetch('api.php?accion=satLista', { cache: 'no-store' })).json();
+        const t = L0 && L0.cuadros && L0.cuadros[L0.cuadros.length - 1]; if (!t) throw 0;
+        const b = await (await fetch(`api.php?accion=satImagen&t=${t}`)).blob();
+        const bm = await createImageBitmap(b), c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
+        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bm, 0, 0); bm.close();
+        if (window.PluviaSat) window.PluviaSat.realceLienzo(x, c.width, c.height, 'sat');
+        if (pedido !== satPedidoApp || S.sat !== 'goes') return;
+        capaSat = L.imageOverlay(c.toDataURL('image/png'), L.latLngBounds([L0.lat[0], L0.lng[0]], [L0.lat[1], L0.lng[1]]), { pane: 'sat', opacity: .8, interactive: false, attribution: 'Satélite: GOES-East (NOAA)' }).addTo(map);
+      } catch (e) { if (pedido === satPedidoApp) toast('La capa satelital no respondió. Abrí el satélite del SMN desde Capas.', 'err'); }
+    })();
+    return;
   }
-  capaSat = L.tileLayer(url, { pane: 'sat', maxNativeZoom: lvl, maxZoom: 19, opacity: op, attribution: 'Satélite: NASA GIBS' });
+  const t = new Date(Date.now() - 6 * 3600e3); t.setUTCMinutes(Math.floor(t.getUTCMinutes() / 30) * 30, 0, 0);
+  const url = `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/${t.toISOString().slice(0, 19)}Z/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png`;
+  capaSat = L.tileLayer(url, { pane: 'sat', maxNativeZoom: 6, maxZoom: 19, opacity: .75, attribution: 'Satélite: NASA GIBS' });
   capaSat.on('tileerror', () => { if (++satErr === 4) toast('La capa satelital no respondió. Abrí el satélite del SMN desde Capas.', 'err'); });
   capaSat.addTo(map);
 }

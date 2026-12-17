@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.73 · rodma.dev
+ * Pluvia v1.74 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.73 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.74 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -392,7 +392,7 @@ function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satel
 function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
 /* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
 function pedir(string $url, int $espera = 20): array {
-    $ua = 'Pluvia/1.73 (clima; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.74 (clima; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);

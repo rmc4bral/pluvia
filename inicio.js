@@ -235,16 +235,31 @@ function iniciarMapa() {
 }
 /* zoom mínimo según el ancho de la pantalla: el mapa no muestra más allá de los 150° de longitud que cubre el satélite */
 function zoomMinimo() { const w = map.getSize().x || innerWidth; map.setMinZoom(Math.max(3, Math.ceil(Math.log2(w * 360 / (150 * 256)) * 4) / 4)); }
-function encuadrarSel() {
-  if (S.sel.tipo === 'pais') encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
-  else { const fs = provsSel().map(provPor).filter(Boolean); const b = turf.bbox({ type: 'FeatureCollection', features: fs }); encuadrar([[b[1], b[0]], [b[3], b[2]]]); }
+/* una provincia, un lugar o la ubicación se ubican con el mismo zoom de su región (norte, centro o sur):
+   no se acerca más, porque el satélite se pixela */
+function zoomRegion(reg) {
+  const fs = PROV.features.filter(f => f.properties.region === reg), b = turf.bbox({ type: 'FeatureCollection', features: fs });
+  return zoomPara([[b[1], b[0]], [b[3], b[2]]]);
 }
-function encuadrar(b) {
-  // el mapa se centra en el espacio libre entre las capas (izquierda) y el panel (derecha)
-  map.invalidateSize(false);
+function margenes() {
   const ancho = innerWidth > 900, izq = ancho ? ($('#capas').getBoundingClientRect().right || 220) + 24 : 10;
   const der = ancho ? innerWidth - ($('#panel').getBoundingClientRect().left || innerWidth - 370) + 24 : 10;
-  map.fitBounds(b, { paddingTopLeft: [izq, ancho ? 130 : 216], paddingBottomRight: [der, ancho ? 130 : 110], maxZoom: 9, animate: !!map._loaded });
+  return { tl: [izq, ancho ? 130 : 216], br: [der, ancho ? 130 : 110] };
+}
+const zoomPara = b => { const m = margenes(); return map.getBoundsZoom(L.latLngBounds(b), false, L.point(m.tl[0] + m.br[0], m.tl[1] + m.br[1])); };
+function encuadrarSel() {
+  if (S.sel.tipo === 'pais') return encuadrar([[-55.1, -73.6], [-21.8, -53.6]]);
+  if (S.sel.tipo === 'region') { const fs = provsSel().map(provPor).filter(Boolean); const b = turf.bbox({ type: 'FeatureCollection', features: fs }); return encuadrar([[b[1], b[0]], [b[3], b[2]]]); }
+  const f = provPor(S.sel.id); if (!f) return;
+  const zr = zoomRegion(f.properties.region), q = punto();
+  if (q) return encuadrar([[q.lat - .01, q.lng - .01], [q.lat + .01, q.lng + .01]], zr);
+  const b = turf.bbox(f); encuadrar([[b[1], b[0]], [b[3], b[2]]], zr);
+}
+function encuadrar(b, zMax = 9) {
+  // el mapa se centra en el espacio libre entre las capas (izquierda) y el panel (derecha)
+  map.invalidateSize(false);
+  const m = margenes();
+  map.fitBounds(b, { paddingTopLeft: m.tl, paddingBottomRight: m.br, maxZoom: Math.max(map.getMinZoom(), Math.min(9, zMax)), animate: !!map._loaded });
 }
 function dibujarProvincias() {
   const todos = PROV.features.flatMap(anillos).map(r => r.map(q => [q[1], q[0]]));
@@ -574,58 +589,7 @@ function aplicarCapa() {
    El servidor entrega la última imagen publicada de la región y una cada 20 min, 2 h hacia atrás.
    Las nubes frías (topes de tormenta) se pintan con la escala realzada: celeste, verde, amarillo, rojo y negro. */
 // temperatura de brillo (°C) → color; arriba de -30 °C queda en grises
-/* ---- de la imagen de origen a un valor de frío (0 cielo despejado/cálido … 1 tope de tormenta muy frío) ----
-   NOAA entrega el infrarrojo ya coloreado: se reconoce su escala (azul oscuro → lavanda → blanco → verde → amarillo
-   → naranja → marrón) y se lleva a un valor continuo. Si llega en grises (NASA), el gris es directamente el valor. */
-const ESC_ORIGEN = [[0, [22, 26, 84]], [.1, [40, 52, 140]], [.22, [100, 108, 196]], [.34, [160, 162, 222]], [.45, [226, 226, 242]],
-  [.55, [64, 196, 70]], [.64, [190, 220, 70]], [.72, [232, 186, 104]], [.82, [218, 118, 52]], [.92, [148, 58, 30]], [1, [64, 22, 14]]];
-const FRIO = (() => {
-  // tabla de 32×32×32 colores → valor de frío (0-255), por cercanía a la escala de origen
-  const t = new Uint8Array(32768), segs = ESC_ORIGEN.slice(1).map((b, k) => [ESC_ORIGEN[k], b]);
-  for (let r = 0; r < 32; r++) for (let g = 0; g < 32; g++) for (let b = 0; b < 32; b++) {
-    const c = [r * 8 + 4, g * 8 + 4, b * 8 + 4];
-    if (Math.abs(c[0] - c[1]) < 14 && Math.abs(c[1] - c[2]) < 14) { t[(r << 10) | (g << 5) | b] = Math.round((c[0] + c[1] + c[2]) / 3); continue; }   // gris
-    let mejor = 1e9, v = 0;
-    for (const [[va, ca], [vb, cb]] of segs) {
-      const d = cb.map((x, k) => x - ca[k]), w = c.map((x, k) => x - ca[k]), L2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-      const u = Math.max(0, Math.min(1, (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / L2)), e = w.map((x, k) => x - u * d[k]), dist = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
-      if (dist < mejor) { mejor = dist; v = va + (vb - va) * u; }
-    }
-    t[(r << 10) | (g << 5) | b] = Math.round(v * 255);
-  }
-  return t;
-})();
-/* paletas de salida (valor de frío → color y transparencia):
-   Satélite: nubes en grises translúcidos y topes de tormenta de cian a magenta. Nubes: solo nubes blancas. */
-const PALETAS = {
-  sat: [[0, [0, 0, 0, 0]], [.16, [0, 0, 0, 0]], [.26, [150, 162, 178, 70]], [.4, [205, 214, 226, 160]], [.5, [240, 244, 250, 215]],
-    [.56, [110, 225, 255, 230]], [.66, [40, 140, 255, 235]], [.76, [120, 80, 255, 240]], [.86, [225, 60, 210, 245]], [.94, [255, 120, 160, 250]], [1, [255, 236, 245, 255]]],
-  nubes: [[0, [0, 0, 0, 0]], [.16, [0, 0, 0, 0]], [.26, [200, 208, 220, 60]], [.4, [226, 232, 240, 150]], [.55, [244, 247, 252, 210]], [1, [255, 255, 255, 245]]]
-};
-const LUT_SAL = {};
-Object.entries(PALETAS).forEach(([k, esc0]) => {
-  const l = new Uint8ClampedArray(256 * 4);
-  for (let v = 0; v < 256; v++) {
-    const f = v / 255; let i = 1; while (i < esc0.length - 1 && f > esc0[i][0]) i++;
-    const [a, ca] = esc0[i - 1], [b, cb] = esc0[i], t = Math.max(0, Math.min(1, (f - a) / ((b - a) || 1)));
-    l.set(ca.map((x, n) => x + (cb[n] - x) * t), v * 4);
-  }
-  LUT_SAL[k] = l;
-});
-const ESC_LEY = { sat: 'linear-gradient(90deg,rgba(150,162,178,.5),#f0f4fa 30%,#6ee1ff 42%,#288cff 56%,#7850ff 70%,#e13cd2 84%,#ffecf5)', nubes: 'linear-gradient(90deg,rgba(200,208,220,.25),#e2e8f0 50%,#fff)' };
-/* realce sobre un lienzo con la paleta del modo (satélite o nubes) */
-function realceLienzo(x, w, h, modo = 'sat') {
-  try {
-    const d = x.getImageData(0, 0, w, h), p = d.data, lut = LUT_SAL[modo] || LUT_SAL.sat;
-    for (let i = 0; i < p.length; i += 4) {
-      if (!p[i + 3]) continue;
-      const k = FRIO[((p[i] >> 3) << 10) | ((p[i + 1] >> 3) << 5) | (p[i + 2] >> 3)] * 4;
-      p[i] = lut[k]; p[i + 1] = lut[k + 1]; p[i + 2] = lut[k + 2]; p[i + 3] = lut[k + 3];
-    }
-    x.putImageData(d, 0, 0);
-  } catch (e) { /* se muestra tal cual */ }
-}
-/* cada cuadro de la secuencia llega del servidor (mismo sitio) y se realza acá */
+const { LUT_SAL, ESC_LEY, realceLienzo } = window.PluviaSat;   // paleta del satélite (sat-paleta.js), compartida con el panel
 /* capa con un lienzo ya pintado, ubicada como una imagen sobre el mapa */
 const LienzoOverlay = L.ImageOverlay.extend({
   _initImage() {
@@ -916,7 +880,7 @@ function elegirLugar(l) {
   if (!gLug) gLug = L.layerGroup().addTo(map);
   gLug.clearLayers(); L.marker([l.lat, l.lng], { interactive: false, icon: L.divIcon({ className: 'v-lug', html: '<i><svg><use href="#i-pin"/></svg></i>', iconSize: [0, 0] }) }).addTo(gLug);
   elegir({ tipo: 'prov', id: prov || 'buenos-aires', lugar: true }, false);
-  map.flyTo([l.lat, l.lng], Math.max(map.getZoom(), 8), { duration: .8 });
+  encuadrarSel();
   $('#buscaIn').value = l.nombre; $('#buscaLista').hidden = true; $('#busca').setAttribute('aria-expanded', 'false');
 }
 function pintarBusca() {

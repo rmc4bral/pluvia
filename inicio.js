@@ -742,7 +742,8 @@ async function satelite(on) {
   };
   // un cuadro: imagen principal y contexto, comprimidos; se ubica en orden por hora sin perder la imagen que se está viendo
   const cuadro = async t => {
-    const r = await pedir(t, false);
+    let r = await pedir(t, false);
+    if (!r && yo === satPedido) { await new Promise(ok => setTimeout(ok, 1500)); r = await pedir(t, false); }   // un reintento si el servidor tardó
     if (yo !== satPedido || !r) return;
     const actual = satCuadros[satI];
     const c = { t: new Date(t), blob: r.blob, blobCtx: null, lim };

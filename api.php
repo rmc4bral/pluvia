@@ -1,6 +1,6 @@
 <?php
 /**
- * Pluvia v1.70 · rodma.dev
+ * Pluvia v1.71 · rodma.dev
  * API de datos con inicio de sesión.
  *
  * - Usuarios en datos/usuarios.json (contraseñas con password_hash), fuera del repositorio.
@@ -174,7 +174,7 @@ function smn_feeds(): array {
     return $e ? array_values(array_filter(array_map('trim', explode(',', $e)))) : SMN_FEEDS;
 }
 function traer(string $url, int $limite = 2000000, int $espera = 8): ?string {
-    $ua = 'Pluvia/1.70 (clima y registro de lluvias; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.71 (clima y registro de lluvias; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 5,
@@ -392,7 +392,7 @@ function url_noaa(): string { return getenv('PLUVIA_SAT_NOAA') ?: 'https://satel
 function url_gibs_wms(): string { return getenv('PLUVIA_SAT_GIBS') ?: 'https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi'; }
 /* pide una URL y devuelve código, tipo y cuerpo (para diagnosticar las fuentes) */
 function pedir(string $url, int $espera = 20): array {
-    $ua = 'Pluvia/1.70 (clima; +https://pluvia.acopia.app)';
+    $ua = 'Pluvia/1.71 (clima; +https://pluvia.acopia.app)';
     if (function_exists('curl_init')) {
         $c = curl_init($url);
         curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 2, CURLOPT_TIMEOUT => $espera, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_USERAGENT => $ua, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP]);
@@ -406,10 +406,23 @@ function pedir(string $url, int $espera = 20): array {
     return ['cod' => $cod, 'tipo' => $tipo, 'cuerpo' => $b === false ? '' : $b, 'error' => $b === false ? 'sin respuesta' : ''];
 }
 function es_imagen(array $r, int $min = 8000): bool { return $r['cod'] === 200 && stripos($r['tipo'], 'image/') === 0 && strlen($r['cuerpo']) > $min; }
-function noaa_img(int $ms, ?array $b = null, int $w = 0, int $h = 0, string $fmt = 'jpg'): string {
+function noaa_img(int $ms, ?array $b = null, int $w = 0, int $h = 0, string $fmt = 'jpg', int $oid = 0): string {
     $b = $b ?? sat_bbox(); $w = $w ?: SAT_ANCHO; $h = $h ?: sat_alto();
-    return url_noaa() . '/exportImage?' . http_build_query(['bbox' => implode(',', array_map(fn($v) => round($v), $b)), 'bboxSR' => 102100, 'imageSR' => 102100,
-        'size' => $w . ',' . $h, 'time' => $ms, 'format' => $fmt, 'compressionQuality' => 88, 'interpolation' => 'RSP_BilinearInterpolation', 'f' => 'image']);
+    $p = ['bbox' => implode(',', array_map(fn($v) => round($v), $b)), 'bboxSR' => 102100, 'imageSR' => 102100,
+        'size' => $w . ',' . $h, 'format' => $fmt, 'compressionQuality' => 88, 'interpolation' => 'RSP_BilinearInterpolation', 'f' => 'image'];
+    // con el número de imagen se pide exactamente esa (no una mezcla por horario); si no, por hora
+    if ($oid) $p['mosaicRule'] = json_encode(['mosaicMethod' => 'esriMosaicLockRaster', 'lockRasterIds' => [$oid]]); else $p['time'] = $ms;
+    return url_noaa() . '/exportImage?' . http_build_query($p);
+}
+/* imágenes que NOAA realmente tiene publicadas (número y hora de inicio), de la más nueva a la más vieja */
+function noaa_recientes(int $n): array {
+    $r = pedir(url_noaa() . '/query?' . http_build_query(['where' => '1=1', 'outFields' => 'objectid,start_time', 'returnGeometry' => 'false',
+        'orderByFields' => 'objectid DESC', 'resultRecordCount' => 40, 'f' => 'json']), 15);
+    $j = $r['cod'] === 200 ? json_decode($r['cuerpo'], true) : null;
+    $o = [];
+    foreach ($j['features'] ?? [] as $f) { $a = $f['attributes'] ?? []; $t = (int)($a['start_time'] ?? 0); $id = (int)($a['objectid'] ?? 0); if ($t && $id) $o[$t] = $id; }
+    krsort($o);
+    return array_slice($o, 0, $n, true);
 }
 function gibs_img(int $ms, ?array $b = null, int $w = 0, int $h = 0, string $fmt = 'jpg'): string {
     $b = $b ?? sat_bbox(); $w = $w ?: SAT_ANCHO; $h = $h ?: sat_alto();
@@ -425,21 +438,20 @@ function sat_guardar(string $f, string $img): void {
 }
 /* lista de imágenes disponibles: la última y una cada 10 min hacia atrás (7 imágenes, una cada 10 min: la última hora) */
 function sat_lista(): array {
-    return cache_pub('sat-lista9', 300, function () {
+    return cache_pub('sat-lista10', 300, function () {
         $diez = 600000; $diag = []; $t0 = microtime(true); @set_time_limit(60);
         $resta = fn() => (int)max(3, 40 - (microtime(true) - $t0));
-        // NOAA: la última hora publicada sale de la información del servicio
-        $r = pedir(url_noaa() . '?f=json', 15);
-        $j = $r['cod'] === 200 ? json_decode($r['cuerpo'], true) : null;
-        $fin = is_array($j) ? (int)($j['timeInfo']['timeExtent'][1] ?? 0) : 0;
-        $diag[] = 'noaa info: ' . $r['cod'] . ($fin ? ' fin ' . gmdate('H:i', intdiv($fin, 1000)) : '') . ($r['error'] ? ' ' . $r['error'] : '');
-        if ($fin > (time() - 6 * 3600) * 1000) {
-            $fin = intdiv($fin, $diez) * $diez;
-            $img = pedir(noaa_img($fin), min(15, $resta()));
+        // NOAA: se piden las 7 imágenes más nuevas que realmente están publicadas (sin huecos en la secuencia)
+        $rec = noaa_recientes(7);
+        $diag[] = 'noaa publicadas: ' . count($rec) . ($rec ? ' última ' . gmdate('H:i', intdiv(array_key_first($rec), 1000)) : '');
+        if (count($rec) >= 2 && array_key_first($rec) > (time() - 6 * 3600) * 1000) {
+            $fin = array_key_first($rec);
+            $img = pedir(noaa_img($fin, null, 0, 0, 'jpg', $rec[$fin]), min(15, $resta()));
             $diag[] = 'noaa imagen: ' . $img['cod'] . ' ' . $img['tipo'] . ' ' . strlen($img['cuerpo']);
             if (es_imagen($img)) {
-                sat_guardar(SAT_DIR . "/noaa-r4-$fin.jpg", $img['cuerpo']);
-                return ['fuente' => 'noaa', 'cuadros' => array_map(fn($k) => $fin - $k * $diez, range(6, 0)), 'diag' => $diag];
+                sat_guardar(SAT_DIR . "/noaa-r5-$fin.jpg", $img['cuerpo']);
+                $ts = array_reverse(array_keys($rec));
+                return ['fuente' => 'noaa', 'cuadros' => $ts, 'oid' => array_map(fn($t) => $rec[$t], array_combine($ts, $ts)), 'diag' => $diag];
             }
         }
         // NASA GIBS: se busca la última hora publicada, de a 10 min
@@ -467,9 +479,9 @@ if ($accion === 'satTesela' && $metodo === 'GET') {
     $m = 20037508.34; $lado = 2 * $m / (1 << $z);
     $b = [-$m + $x * $lado, $m - ($y + 1) * $lado, -$m + ($x + 1) * $lado, $m - $y * $lado]; $r = sat_bbox();
     if ($b[2] <= $r[0] || $b[0] >= $r[2] || $b[3] <= $r[1] || $b[1] >= $r[3]) salir(404, ['error' => 'Fuera de la región']);
-    $f = SAT_DIR . '/' . $l['fuente'] . "-r4-$t-$z-$x-$y.jpg";
+    $f = SAT_DIR . '/' . $l['fuente'] . "-r5-$t-$z-$x-$y.jpg";
     if (!file_exists($f)) {
-        $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t, $b, 256, 256) : gibs_img($t, $b, 256, 256), 15);
+        $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t, $b, 256, 256, 'jpg', (int)($l['oid'][$t] ?? 0)) : gibs_img($t, $b, 256, 256), 15);
         if (!es_imagen($img, 300)) salir(502, ['error' => 'La fuente no entregó la tesela']);
         sat_guardar($f, $img['cuerpo']);
     }
@@ -483,14 +495,14 @@ if ($accion === 'satImagen' && $metodo === 'GET') {
     $l = sat_lista(); $t = (int)($_GET['t'] ?? 0);
     if (!in_array($t, $l['cuadros'] ?? [], true) || empty($l['fuente'])) salir(404, ['error' => 'Imagen no disponible']);
     $ctx = ($_GET['r'] ?? '') === 'ctx';
-    $f = SAT_DIR . '/' . $l['fuente'] . ($ctx ? '-ctx' : '') . "-r4-$t.jpg";
+    $f = SAT_DIR . '/' . $l['fuente'] . ($ctx ? '-ctx' : '') . "-r5-$t.jpg"; $oid = (int)($l['oid'][$t] ?? 0);
     if (!file_exists($f)) {
         $fp = fopen($f . '.lock', 'c'); if ($fp) flock($fp, LOCK_EX);
         clearstatcache(true, $f);
         if (!file_exists($f)) {
             $b = $ctx ? ctx_bbox() : null; $w = $ctx ? CTX_ANCHO : 0; $h = $ctx ? ctx_alto() : 0;
             $fmt = 'jpg';   // JPG: varias veces más liviano; las zonas sin dato llegan en negro y se vuelven transparentes al colorear
-            $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t, $b, $w, $h, $fmt) : gibs_img($t, $b, $w, $h, $fmt), 60);
+            $img = pedir($l['fuente'] === 'noaa' ? noaa_img($t, $b, $w, $h, $fmt, $oid) : gibs_img($t, $b, $w, $h, $fmt), 60);
             if (es_imagen($img)) sat_guardar($f, $img['cuerpo']);
         }
         if ($fp) { flock($fp, LOCK_UN); fclose($fp); @unlink($f . '.lock'); }

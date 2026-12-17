@@ -665,22 +665,33 @@ function detalleSat() {
   const c = satCuadros[satI]; if (!c || satTimer || !esSat()) return;
   satDet = new SatDetalle({ modo: S.capa, t: c.t.getTime(), pane: 'sat', minZoom: 6, maxNativeZoom: 7, maxZoom: 12, bounds: c.lim, opacity: .92, updateWhenIdle: true, keepBuffer: 1 }).addTo(map);
 }
-function verSat(i) {
+/* muestra una imagen de la secuencia; en la animación, la nueva aparece por encima con un fundido
+   y recién entonces se oculta la anterior: el paso entre imágenes no parpadea ni se aclara */
+function verSat(i, suave = false) {
   if (!satCuadros.length) return;
   i = (i + satCuadros.length) % satCuadros.length;
-  satCuadros.forEach((c, k) => { c.capa.setOpacity(k === i ? .9 : 0); if (c.ctx) c.ctx.setOpacity(k === i ? .9 : 0); }); satI = i;
+  const ant = satCuadros[satI], nue = satCuadros[i];
+  const capas = c => [c.capa, c.ctx].filter(Boolean);
+  if (suave && ant && ant !== nue) {
+    capas(nue).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = 'opacity .5s ease'; } l.setOpacity(.9); });
+    clearTimeout(nue._ocultar);
+    nue._ocultar = setTimeout(() => satCuadros.forEach(c => { if (c !== satCuadros[satI]) capas(c).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); }), 520);
+  } else satCuadros.forEach(c => capas(c).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(c === nue ? .9 : 0); }));
+  satI = i;
   marcaSat(); pintarTiempo();
   if (!satTimer) detalleSat();
 }
-function pararSat() { clearInterval(satTimer); satTimer = null; detalleSat(); pintarTiempo(); }
+let satPausado = false;   // la secuencia se reproduce sola salvo que la persona la pause
+function pararSat() { satPausado = true; clearInterval(satTimer); satTimer = null; detalleSat(); pintarTiempo(); }
 function animarSat() {
   if (satTimer || satCuadros.length < 2) return;
+  satPausado = false;
   if (satDet) { map.removeLayer(satDet); satDet = null; }
   let pausa = 0;
   satTimer = setInterval(() => {
-    if (satI === satCuadros.length - 1 && pausa++ < 2) return;   // la última imagen queda un poco más
-    pausa = 0; verSat(satI + 1);
-  }, 650);
+    if (satI === satCuadros.length - 1 && pausa++ < 1) return;   // la última imagen queda un instante más
+    pausa = 0; verSat(satI + 1, true);
+  }, 600);
   pintarTiempo();
 }
 async function satelite(on) {
@@ -719,6 +730,7 @@ async function satelite(on) {
     satCuadros.push(c); satCuadros.sort((a, b) => a.t - b.t);
     if (actual) satI = satCuadros.indexOf(actual);
     if (satCuadros.length === 1) verSat(0); else pintarTiempo();
+    if (!satTimer && !satPausado && satCuadros.length >= 3 && !matchMedia('(prefers-reduced-motion: reduce)').matches) animarSat();
     if (limC) {
       const rc = await pedir(t, true); if (yo !== satPedido || !rc) return;
       c.ctx = new LienzoOverlay(rc.canvas, limC, { pane: 'satctx', opacity: satCuadros[satI] === c ? .9 : 0, className: 'sat-ctx', interactive: false }).addTo(map);
@@ -733,7 +745,7 @@ async function satelite(on) {
   const cola = orden.slice(1);
   const trabajador = async () => { while (cola.length && yo === satPedido) await cuadro(cola.shift()); };
   await Promise.all([trabajador(), trabajador()]);
-  if (yo === satPedido) { verSat(satCuadros.indexOf(satCuadros[satI]) >= 0 ? satI : satCuadros.length - 1); }
+  if (yo === satPedido && !satTimer) verSat(satCuadros.indexOf(satCuadros[satI]) >= 0 ? satI : satCuadros.length - 1);
 }
 const horaSat = c => c.t.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' });
 function marcaSat() {
@@ -793,7 +805,7 @@ function pararPlay() { if (tPlay) { clearInterval(tPlay); tPlay = null; } if ($(
 function iniciarTiempo() {
   const pi = $('#tPista');
   const total = () => modoSat() ? satCuadros.length - 1 : nHoras() - 1;
-  const ir = v => { if (modoSat()) { const i = Math.max(0, Math.min(satCuadros.length - 1, Math.round(v))); if (satTimer) { clearInterval(satTimer); satTimer = null; } if (i !== satI || !satDet) verSat(i); } else irHora(v); };
+  const ir = v => { if (modoSat()) { const i = Math.max(0, Math.min(satCuadros.length - 1, Math.round(v))); satPausado = true; if (satTimer) { clearInterval(satTimer); satTimer = null; } if (i !== satI || !satDet) verSat(i); } else irHora(v); };
   const desde = ev => { const r = pi.getBoundingClientRect(); return (ev.clientX - r.left) / r.width * total(); };
   pi.addEventListener('pointerdown', ev => { pararPlay(); pi.setPointerCapture(ev.pointerId); ir(desde(ev)); const mv = e => ir(desde(e)); pi.addEventListener('pointermove', mv); pi.addEventListener('pointerup', () => pi.removeEventListener('pointermove', mv), { once: true }); });
   pi.addEventListener('keydown', ev => { const d = { ArrowRight: 1, ArrowLeft: -1, PageUp: 6, PageDown: -6 }[ev.key]; const pos = modoSat() ? satI : S.t; if (ev.key === 'Home') ir(0); else if (d) { ev.preventDefault(); pararPlay(); ir(pos + d); } });

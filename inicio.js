@@ -623,14 +623,15 @@ function realceLienzo(x, w, h, modo = 'sat') {
   } catch (e) { /* se muestra tal cual */ }
 }
 /* cada cuadro de la secuencia llega del servidor (mismo sitio) y se realza acá */
-function realzar(url, modo, hueco) {
+function realzar(url, modo, hueco, conLienzo) {
   return new Promise(ok => {
     const img = new Image(); img.decoding = 'async';
     img.onload = () => {
       const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
       const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); realceLienzo(x, c.width, c.height, modo);
       if (hueco) hueco(x, c.width, c.height);
-      ok({ canvas: c });   // el lienzo se usa directo sobre el mapa: sin volver a codificar la imagen
+      // se guarda comprimida: 30 imágenes ocupan pocos MB en vez de cientos
+      c.toBlob(b => { ok(b ? { blob: b, w: c.width, h: c.height, canvas: conLienzo ? c : null } : null); if (!conLienzo) { c.width = c.height = 0; } }, 'image/webp', .9);
     };
     img.onerror = () => ok(null);
     img.src = url;
@@ -658,26 +659,40 @@ const SatDetalle = L.GridLayer.extend({
   }
 });
 let satCuadros = [], satTimer = null, satI = 0, satPedido = 0, SAT = null, satDet = null, satModo = null, satT0 = 0;
-const SAT_LISTO = new Map();   // imágenes ya realzadas, por hora: no se procesan dos veces
+const SAT_LISTO = new Map();   // imágenes ya coloreadas (comprimidas), por modo y hora: no se procesan dos veces
 const modoSat = () => esSat() && satCuadros.length > 0;
+/* dos pares de lienzos (imagen principal + contexto) se alternan: en uno se dibuja la siguiente mientras se ve el otro */
+let SATV = null, satVis = 0, satDibujo = 0;
+function lienzosSat(lim, limC) {
+  if (SATV) return SATV;
+  const par = () => {
+    const a = document.createElement('canvas'), b = document.createElement('canvas');
+    return { a, b, capa: new LienzoOverlay(a, lim, { pane: 'sat', opacity: 0, className: 'sat-cuadro', interactive: false }).addTo(map), ctx: limC ? new LienzoOverlay(b, limC, { pane: 'satctx', opacity: 0, className: 'sat-ctx', interactive: false }).addTo(map) : null };
+  };
+  SATV = [par(), par()]; return SATV;
+}
+function quitarLienzosSat() { if (!SATV) return; SATV.forEach(p => { map.removeLayer(p.capa); if (p.ctx) map.removeLayer(p.ctx); p.a.width = p.b.width = 0; }); SATV = null; }
 function detalleSat() {
   if (satDet) { map.removeLayer(satDet); satDet = null; }
   const c = satCuadros[satI]; if (!c || satTimer || !esSat()) return;
   satDet = new SatDetalle({ modo: S.capa, t: c.t.getTime(), pane: 'sat', minZoom: 6, maxNativeZoom: 7, maxZoom: 12, bounds: c.lim, opacity: .92, updateWhenIdle: true, keepBuffer: 1 }).addTo(map);
 }
-/* muestra una imagen de la secuencia; en la animación, la nueva aparece por encima con un fundido
-   y recién entonces se oculta la anterior: el paso entre imágenes no parpadea ni se aclara */
-function verSat(i, suave = false) {
-  if (!satCuadros.length) return;
+const pintarBlob = async (blob, cv) => { if (!blob) return false; const bm = await createImageBitmap(blob); if (cv.width !== bm.width || cv.height !== bm.height) { cv.width = bm.width; cv.height = bm.height; } const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height); x.drawImage(bm, 0, 0); bm.close(); return true; };
+/* muestra una imagen de la secuencia; en la animación, la nueva aparece por encima con un fundido corto
+   y recién entonces se oculta la anterior: sin parpadeo ni aclarado */
+async function verSat(i, suave = false) {
+  if (!satCuadros.length || !SATV) return;
   i = (i + satCuadros.length) % satCuadros.length;
-  const ant = satCuadros[satI], nue = satCuadros[i];
-  const capas = c => [c.capa, c.ctx].filter(Boolean);
-  if (suave && ant && ant !== nue) {
-    capas(nue).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = 'opacity .22s linear'; } l.setOpacity(.9); });
-    clearTimeout(nue._ocultar);
-    nue._ocultar = setTimeout(() => satCuadros.forEach(c => { if (c !== satCuadros[satI]) capas(c).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); }), 240);
-  } else satCuadros.forEach(c => capas(c).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(c === nue ? .9 : 0); }));
-  satI = i;
+  const c = satCuadros[i], yo = ++satDibujo;
+  const vis = SATV[satVis], sig = SATV[1 - satVis];
+  await pintarBlob(c.blob, sig.a); if (c.blobCtx) await pintarBlob(c.blobCtx, sig.b);
+  if (yo !== satDibujo || !SATV) return;
+  const capas = p => [p.capa, c.blobCtx ? p.ctx : null].filter(Boolean);
+  capas(sig).forEach(l => { l.bringToFront(); const el = l.getElement(); if (el) { el.style.transition = 'none'; el.style.opacity = 0; void el.offsetWidth; el.style.transition = suave ? 'opacity .22s linear' : 'none'; } l.setOpacity(.9); });
+  if (!c.blobCtx && sig.ctx) sig.ctx.setOpacity(vis.ctx ? vis.ctx.options.opacity : 0);
+  const ocultar = () => { if (yo !== satDibujo) return; [vis.capa, c.blobCtx ? vis.ctx : null].filter(Boolean).forEach(l => { const el = l.getElement(); if (el) el.style.transition = 'none'; l.setOpacity(0); }); };
+  if (suave) setTimeout(ocultar, 240); else ocultar();
+  satVis = 1 - satVis; satI = i;
   marcaSat(); pintarTiempo();
   if (!satTimer) detalleSat();
 }
@@ -698,7 +713,7 @@ async function satelite(on) {
   const yo = ++satPedido;
   clearInterval(satTimer); satTimer = null;
   if (satDet) { map.removeLayer(satDet); satDet = null; }
-  satCuadros.forEach(c => { map.removeLayer(c.capa); if (c.ctx) map.removeLayer(c.ctx); }); satCuadros = [];
+  quitarLienzosSat(); satCuadros = []; satI = 0;
   if (mascara) mascara.setStyle({ fillOpacity: on ? .18 : .6 });
   satModo = on ? S.capa : null; satT0 = Date.now();
   if (!on) { pintarTiempo(); return; }
@@ -710,6 +725,7 @@ async function satelite(on) {
   for (const k of [...SAT_LISTO.keys()]) if (!SAT.cuadros.includes(+k.replace(/^\D+/, ''))) SAT_LISTO.delete(k);
   const lim = L.latLngBounds([SAT.lat[0], SAT.lng[0]], [SAT.lat[1], SAT.lng[1]]);
   const limC = SAT.ctx ? L.latLngBounds([SAT.ctx.lat[0], SAT.ctx.lng[0]], [SAT.ctx.lat[1], SAT.ctx.lng[1]]) : null;
+  lienzosSat(lim, limC);
   // el contexto deja vacío el rectángulo de la imagen principal: si no, las nubes se ven dos veces y aparece un borde
   const mx = g => g * Math.PI / 180, my = l => Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360));
   const hueco = (x, w, h) => {
@@ -722,30 +738,31 @@ async function satelite(on) {
     if (!r) { r = await realzar(`api.php?accion=satImagen${ctx ? '&r=ctx' : ''}&t=${t}`, S.capa, ctx ? hueco : null); if (r) SAT_LISTO.set(clave, r); }
     return r;
   };
-  // un cuadro: imagen principal y contexto; se ubica en orden por hora sin perder la imagen que se está viendo
+  // un cuadro: imagen principal y contexto, comprimidos; se ubica en orden por hora sin perder la imagen que se está viendo
   const cuadro = async t => {
-    const r = await pedir(t, false); if (yo !== satPedido || !r) return;
+    const [r, rc] = await Promise.all([pedir(t, false), limC ? pedir(t, true) : null]);
+    if (yo !== satPedido || !r) return;
     const actual = satCuadros[satI];
-    const c = { capa: new LienzoOverlay(r.canvas, lim, { pane: 'sat', opacity: 0, className: 'sat-cuadro', interactive: false }).addTo(map), t: new Date(t), canvas: r.canvas, lim };
+    const c = { t: new Date(t), blob: r.blob, blobCtx: rc ? rc.blob : null, lim };
     satCuadros.push(c); satCuadros.sort((a, b) => a.t - b.t);
     if (actual) satI = satCuadros.indexOf(actual);
-    if (satCuadros.length === 1) verSat(0); else pintarTiempo();
+    if (satCuadros.length === 1) await verSat(0); else pintarTiempo();
     if (!satTimer && !satPausado && satCuadros.length >= 3 && !matchMedia('(prefers-reduced-motion: reduce)').matches) animarSat();
-    if (limC) {
-      const rc = await pedir(t, true); if (yo !== satPedido || !rc) return;
-      c.ctx = new LienzoOverlay(rc.canvas, limC, { pane: 'satctx', opacity: satCuadros[satI] === c ? .9 : 0, className: 'sat-ctx', interactive: false }).addTo(map);
-    }
   };
-  // 1) la última imagen, que es la que se ve primero; 2) el resto, de a dos a la vez, cuando la página ya respondió
+  // 1) la última imagen, que es la que se ve primero; 2) el resto, de a tres a la vez
   const orden = SAT.cuadros.slice().reverse();
   await cuadro(orden[0]);
   if (yo !== satPedido) return;
   if (!satCuadros.length) { ley('Satélite no disponible en este momento'); return; }
-  await new Promise(r => (window.requestIdleCallback || setTimeout)(r, { timeout: 800 }));
   const cola = orden.slice(1);
   const trabajador = async () => { while (cola.length && yo === satPedido) await cuadro(cola.shift()); };
-  await Promise.all([trabajador(), trabajador()]);
-  if (yo === satPedido && !satTimer) verSat(satCuadros.indexOf(satCuadros[satI]) >= 0 ? satI : satCuadros.length - 1);
+  await Promise.all([trabajador(), trabajador(), trabajador()]);
+  if (yo === satPedido && !satTimer) verSat(satI);
+}
+/* imagen principal coloreada de la hora que se ve (para la imagen para compartir) */
+async function lienzoSatActual() {
+  const c = satCuadros[satI]; if (!c) return null;
+  const cv = document.createElement('canvas'); await pintarBlob(c.blob, cv); return cv;
 }
 const horaSat = c => c.t.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Argentina/Buenos_Aires' });
 function marcaSat() {
@@ -773,7 +790,7 @@ function pintarTiempo() {
     $('#tMan').style.left = pct + '%'; $('#tRel').style.width = pct + '%';
     pi.setAttribute('aria-valuemax', String(n - 1)); pi.setAttribute('aria-valuenow', String(satI)); pi.setAttribute('aria-valuetext', c ? horaSat(c) : '');
     pi.querySelectorAll('span').forEach(x => x.remove()); delete pi.dataset.marcas;
-    pi.insertAdjacentHTML('beforeend', satCuadros.map((q, k) => `<span style="left:${(n > 1 ? k / (n - 1) * 100 : 100).toFixed(2)}%">${horaSat(q)}</span>`).join(''));
+    pi.insertAdjacentHTML('beforeend', satCuadros.map((q, k) => q.t.getUTCMinutes() === 0 || k === n - 1 ? `<span style="left:${(n > 1 ? k / (n - 1) * 100 : 100).toFixed(2)}%">${horaSat(q)}</span>` : '').join(''));
     $('#tPlay use').setAttribute('href', satTimer ? '#i-pause' : '#i-play');
     $('#tPlay').setAttribute('aria-label', satTimer ? 'Pausar el satélite' : 'Reproducir las últimas 2 h del satélite');
     return;
@@ -983,7 +1000,7 @@ async function compartir() {
   const inv = (px, py) => [cx + (px - box.x - box.w / 2) / esc0 * 180 / Math.PI, (Math.atan(Math.exp(cy - (py - box.y - box.h / 2) / esc0)) - Math.PI / 4) * 360 / Math.PI];
   const camino = feats => { x.beginPath(); feats.forEach(f => anillos(f).forEach(r => r.forEach((q, i) => { const [a, b] = P(q[0], q[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); }))); };
   x.save(); x.beginPath(); x.roundRect(box.x, box.y, box.w, box.h, 14); x.clip();
-  const sat = esSat() && satCuadros.length ? satCuadros[satCuadros.length - 1] : null;
+  const sat = esSat() && satCuadros.length ? { canvas: await lienzoSatActual() } : null;
   if (sat) {
     x.fillStyle = '#0d1117'; x.fillRect(box.x, box.y, box.w, box.h); camino(PROV.features); x.fillStyle = '#18222d'; x.fill();
     const [x0, y0] = P(SAT.lng[0], SAT.lat[1]), [x1, y1] = P(SAT.lng[1], SAT.lat[0]);
@@ -1127,7 +1144,7 @@ async function iniciar() {
   if (S.lugarUrl) elegirLugar(S.lugarUrl); else encuadrarSel();
   ubicar(false);
   setInterval(refrescar, 15 * 60e3);
-  window.__inicio = { anim: () => capaAnim, sat: () => satCuadros.map(c => c.t.toISOString()), satLienzo: () => satCuadros.length ? satCuadros[satCuadros.length - 1].canvas : null, S, elegir, irHora, OBS: () => OBS, prox: () => prox24(puntoRef()), compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
+  window.__inicio = { anim: () => capaAnim, sat: () => satCuadros.map(c => c.t.toISOString()), satLienzo: () => SATV ? SATV[satVis].a : null, S, elegir, irHora, OBS: () => OBS, prox: () => prox24(puntoRef()), compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
 }
 iniciar();
 })();

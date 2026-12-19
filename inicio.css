@@ -324,3 +324,6 @@ svg:not(.leaflet-zoom-animated){width:18px;height:18px;fill:currentColor;flex:no
 .i-tiempo.en-pred .i-t-man{box-shadow:0 0 0 4px rgba(155,107,255,.45)}
 .i-tiempo.en-pred .i-t-hora small{color:#c9a8ff}
 @media (max-width:900px){.i-ley:has(.ia-sw){width:auto}.i-ley:has(.ia-sw) b{width:auto;max-width:34vw}.ia-sw span{display:none}}
+
+.i-temp b.rango{font-size:46px;display:inline-flex;align-items:baseline;gap:8px}
+.i-temp b.rango i{font-style:normal;font-size:16px;font-weight:400;color:rgba(238,242,246,.7)}

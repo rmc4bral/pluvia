@@ -18,7 +18,7 @@ const REG = { pais: 'Argentina', norte: 'Región norte', centro: 'Región centro
 const REG_DESC = { norte: 'NOA y NEA', centro: 'Cuyo y región pampeana', sur: 'Patagonia' };
 
 /* ---------- clima: descripciones e íconos (códigos WMO) ---------- */
-const WX = { 0: ['Despejado', 'sol'], 1: ['Mayormente despejado', 'sol'], 2: ['Parcialmente nublado', 'nub-sol'], 3: ['Nublado', 'nube'], 45: ['Niebla', 'niebla'], 48: ['Niebla con escarcha', 'niebla'], 51: ['Llovizna débil', 'llovizna'], 53: ['Llovizna', 'llovizna'], 55: ['Llovizna intensa', 'llovizna'], 56: ['Llovizna helada', 'llovizna'], 57: ['Llovizna helada', 'llovizna'], 61: ['Lluvia débil', 'lluvia'], 63: ['Lluvia', 'lluvia'], 65: ['Lluvia fuerte', 'lluvia'], 66: ['Lluvia helada', 'lluvia'], 67: ['Lluvia helada', 'lluvia'], 71: ['Nevada débil', 'nieve'], 73: ['Nevada', 'nieve'], 75: ['Nevada fuerte', 'nieve'], 77: ['Granos de nieve', 'nieve'], 80: ['Chaparrones', 'lluvia'], 81: ['Chaparrones', 'lluvia'], 82: ['Chaparrones fuertes', 'lluvia'], 85: ['Chaparrones de nieve', 'nieve'], 86: ['Chaparrones de nieve', 'nieve'], 95: ['Tormenta', 'tormenta'], 96: ['Tormenta con granizo', 'tormenta'], 99: ['Tormenta con granizo', 'tormenta'] };
+const WX = { 0: ['Despejado', 'sol'], 1: ['Mayormente despejado', 'sol'], 2: ['Parcialmente nublado', 'nub-sol'], 3: ['Nublado', 'nube'], 45: ['Niebla', 'niebla'], 48: ['Niebla con escarcha', 'niebla'], 51: ['Llovizna débil', 'llovizna'], 53: ['Llovizna', 'llovizna'], 55: ['Llovizna intensa', 'llovizna'], 56: ['Llovizna helada', 'llovizna'], 57: ['Llovizna helada', 'llovizna'], 61: ['Lluvia débil', 'lluvia'], 63: ['Lluvia', 'lluvia'], 65: ['Lluvia fuerte', 'lluvia'], 66: ['Lluvia helada', 'lluvia'], 67: ['Lluvia helada', 'lluvia'], 71: ['Nevada débil', 'nieve'], 73: ['Nevada', 'nieve'], 75: ['Nevada fuerte', 'nieve'], 77: ['Granos de nieve', 'nieve'], 80: ['Chaparrones', 'lluvia'], 81: ['Chaparrones', 'lluvia'], 82: ['Chaparrones fuertes', 'lluvia'], 85: ['Chaparrones de nieve', 'nieve'], 86: ['Chaparrones de nieve', 'nieve'], 95: ['Tormenta', 'tormenta'], 96: ['Tormenta fuerte', 'tormenta'], 99: ['Tormenta fuerte', 'tormenta'] };
 const wx = c => WX[c] || WX[3];
 const SEV = c => c >= 95 ? 6 : c >= 80 ? 4 : c >= 71 ? 4 : c >= 61 ? 3 : c >= 51 ? 2 : c >= 45 ? 1.5 : c >= 3 ? 1 : 0;
 const icoWx = (c, dia = 1) => { let k = wx(c)[1]; if (!dia) { if (k === 'sol') k = 'luna'; if (k === 'nub-sol') k = 'nub-luna'; } return `<svg class="wx" aria-hidden="true"><use href="#w-${k}"/></svg>`; };
@@ -366,11 +366,92 @@ const alertaEnPunto = (a, lat, lng) => { const pt = turf.point([lng, lat]); retu
 /* ---------- panel: clima de la selección ---------- */
 const punto = () => S.sel.yo ? S.yo : S.sel.lugar ? S.lugar : null;
 function puntosSel() { const ids = provsSel(); return CLIMA.puntos.filter(p => ids.includes(p.prov)); }
+
+/* ---------- clima exacto del lugar ----------
+   Para la ubicación, un lugar buscado o la capital de una provincia se pide el pronóstico a las coordenadas exactas
+   (no el punto de la grilla más cercano, que puede estar a 100 km). Lo actual se valida con dos fuentes observadas:
+   el satélite (si sobre el lugar no hay nubes, no puede estar lloviendo) y el aeropuerto más cercano (fenómeno medido). */
+const EXACTO = new Map();
+const claveP = q => `${q.lat.toFixed(2)},${q.lng.toFixed(2)}`;
+function puntoBase() {
+  const q = punto(); if (q) return { lat: q.lat, lng: q.lng, prov: S.sel.yo ? S.yoProv : provDePunto(q.lat, q.lng) };
+  if (S.sel.tipo === 'prov') { const c = CLIMA.puntos.find(p => p.prov === S.sel.id && p.cap); return c ? { lat: c.lat, lng: c.lng, prov: c.prov, cap: c.cap } : null; }
+  // en una región o el país, si se conoce la ubicación del equipo y está adentro, el dato es el de esa ubicación
+  if (S.yo && S.yoProv && provsSel().includes(S.yoProv)) return { lat: S.yo.lat, lng: S.yo.lng, prov: S.yoProv, yo: 1 };
+  return null;
+}
+async function climaExacto(b) {
+  const k = claveP(b), c = EXACTO.get(k);
+  if (c && (c.cargando || Date.now() - c.ts < 10 * 60e3)) return c.p || null;
+  EXACTO.set(k, { cargando: 1, ts: Date.now() });
+  try {
+    const q = new URLSearchParams({ latitude: b.lat.toFixed(4), longitude: b.lng.toFixed(4), timezone: 'America/Argentina/Buenos_Aires', wind_speed_unit: 'kmh', forecast_days: 7,
+      current: 'temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,cloud_cover,is_day',
+      hourly: 'temperature_2m,precipitation,precipitation_probability,weather_code,wind_gusts_10m,wind_direction_10m,wind_speed_10m',
+      daily: 'weather_code,precipitation_sum,precipitation_probability_max,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max' });
+    const j = await (await fetch('https://api.open-meteo.com/v1/forecast?' + q)).json(), cu = j.current || {}, h = j.hourly || {}, d = j.daily || {};
+    const idx = new Map((h.time || []).map((t, i) => [t, i]));
+    const col = a => (CLIMA.horas || []).map(t => { const i = idx.get(t); return i == null || !a ? null : a[i]; });
+    const p = { lat: b.lat, lng: b.lng, prov: b.prov, cap: b.cap || null, exacto: 1, t: cu.temperature_2m, st: cu.apparent_temperature, h: cu.relative_humidity_2m, pp: cu.precipitation || 0,
+      wc: cu.weather_code || 0, v: cu.wind_speed_10m || 0, r: cu.wind_gusts_10m || 0, dir: cu.wind_direction_10m || 0, nub: cu.cloud_cover, cape: 0, dia: cu.is_day ?? 1,
+      d: (d.time || []).map((_, i) => ['weather_code', 'precipitation_sum', 'precipitation_probability_max', 'temperature_2m_max', 'temperature_2m_min', 'wind_gusts_10m_max'].map(c => (d[c] || [])[i] ?? 0)),
+      hs: [col(h.temperature_2m), col(h.precipitation), col(h.precipitation_probability), col(h.weather_code), col(h.wind_gusts_10m), col(h.wind_direction_10m), col(h.wind_speed_10m)] };
+    if (!p.d.length || p.t == null) throw 0;
+    validarObservado(p);
+    EXACTO.set(k, { p, ts: Date.now() });
+    await validarSatelite(p);
+    return p;
+  } catch (e) { EXACTO.set(k, { ts: Date.now() - 9 * 60e3 }); return null; }
+}
+/* aeropuerto a menos de 40 km: lo medido manda sobre lo pronosticado para «ahora» */
+function validarObservado(p) {
+  const km = e => Math.hypot((e.lat - p.lat) * 111, (e.lng - p.lng) * 111 * Math.cos(p.lat * Math.PI / 180));
+  const e = OBS.filter(o => o.hora && Date.now() / 1000 - o.hora < 5400).map(o => ({ o, d: km(o) })).filter(x => x.d < 40).sort((a, b) => a.d - b.d)[0];
+  if (!e) return;
+  const o = e.o, w = o.wx || '';
+  if (o.t != null) { const dt = o.t - p.t; p.t = Math.round((p.t + dt * .7) * 10) / 10; if (p.st != null) p.st = Math.round((p.st + dt * .7) * 10) / 10; }
+  if (o.v != null) p.v = Math.round(p.v * .3 + o.v * .7);
+  if (/TS/.test(w)) p.wc = Math.max(p.wc, 95);
+  else if (/RA|DZ|SH/.test(w)) { if (p.wc < 51 || p.wc >= 95) p.wc = /\+/.test(w) ? 65 : /-/.test(w) ? 61 : 63; }
+  else if (p.wc >= 51) p.wc = 3;   // el aeropuerto no informa precipitación: no está lloviendo
+  p.validado = (p.validado ? p.validado + ' y ' : '') + 'aeropuerto ' + o.nom.replace(/\s*(Arpt|Aero).*$/i, '');
+}
+/* satélite: valor de frío sobre el lugar en la última imagen observada */
+async function validarSatelite(p) {
+  const c = satCuadros.filter(q => !q.pred).slice(-1)[0];
+  if (!c || !SAT || !window.PluviaSat) return;
+  try {
+    const mx = g => g * Math.PI / 180, my = l => Math.log(Math.tan(Math.PI / 4 + l * Math.PI / 360));
+    const bm = await createImageBitmap(c.blob), W = bm.width, H = bm.height;
+    const px = Math.round((mx(p.lng) - mx(SAT.lng[0])) / (mx(SAT.lng[1]) - mx(SAT.lng[0])) * W), py = Math.round((my(SAT.lat[1]) - my(p.lat)) / (my(SAT.lat[1]) - my(SAT.lat[0])) * H);
+    if (px < 3 || py < 3 || px > W - 4 || py > H - 4) { bm.close(); return; }
+    const cv = document.createElement('canvas'); cv.width = 7; cv.height = 7;
+    const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(bm, px - 3, py - 3, 7, 7, 0, 0, 7, 7); bm.close();
+    const d = x.getImageData(0, 0, 7, 7).data, F = window.PluviaSat.FRIO; let s = 0, n = 0, mx2 = 0;
+    for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; const v = F[((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3)] / 255; s += v; n++; mx2 = Math.max(mx2, v); }
+    if (!n) return;
+    p.frio = s / n;
+    // sin nubes sobre el lugar no hay lluvia ni tormenta; con nubes bajas, como mucho llovizna o nublado
+    if (mx2 < .2 && p.wc >= 3) p.wc = p.nub != null && p.nub > 60 ? 2 : 1;
+    else if (mx2 < .38 && p.wc >= 61) p.wc = 3;
+    else if (mx2 < .5 && p.wc >= 95) p.wc = 63;
+    p.validado = (p.validado ? p.validado + ' y ' : '') + 'satélite';
+  } catch (e) { /* sin imagen */ }
+}
 function puntoRef() {
-  const q = punto(); if (q) { let mejor = null, dm = 1e9; CLIMA.puntos.forEach(p => { const d = Math.hypot(p.lat - q.lat, (p.lng - q.lng) * .82); if (d < dm) { dm = d; mejor = p; } }); return mejor; }
+  const b = puntoBase();
+  if (b) {
+    const c = EXACTO.get(claveP(b));
+    if (c && c.p) return c.p;
+    climaExacto(b).then(p => { if (p) { pintarAhora(); pintarAlertas(); } });
+    let mejor = null, dm = 1e9; CLIMA.puntos.forEach(p => { const d = Math.hypot(p.lat - b.lat, (p.lng - b.lng) * .82); if (d < dm) { dm = d; mejor = p; } }); return mejor;
+  }
   const ps = puntosSel(); if (!ps.length) return null;
   if (S.sel.tipo === 'prov') return ps.find(p => p.cap) || ps[0];
-  return ps.slice().sort((a, b) => SEV(b.wc) - SEV(a.wc) || (b.d[0]?.[1] || 0) - (a.d[0]?.[1] || 0))[0];
+  // región o país sin ubicación: un punto representativo (el más común), no el más extremo
+  const cats = {}; ps.forEach(p => { const k = wx(p.wc)[1]; cats[k] = (cats[k] || 0) + 1; });
+  const moda = Object.entries(cats).sort((a, b) => b[1] - a[1])[0][0], tm = ps.map(p => p.t).sort((a, b) => a - b)[ps.length >> 1];
+  return ps.filter(p => wx(p.wc)[1] === moda).sort((a, b) => Math.abs(a.t - tm) - Math.abs(b.t - tm))[0];
 }
 function nombreSel() {
   if (S.sel.yo) return 'Tu ubicación';
@@ -381,18 +462,24 @@ function nombreSel() {
 function pintarAhora() {
   const p = puntoRef(), el = $('#ahora');
   if (!p) { el.innerHTML = `<div class="i-lugar"><svg><use href="#i-pin"/></svg>${esc(nombreSel())}</div><h2>Cargando el clima…</h2>`; return; }
-  const ps = S.sel.tipo === 'prov' || punto() ? [p] : puntosSel();
+  const enZona = !p.exacto && S.sel.tipo !== 'prov' && !punto(), ps = enZona ? puntosSel() : [p];
   const max = f => Math.max(...ps.map(f)), prom = f => ps.reduce((s, x) => s + (f(x) || 0), 0) / ps.length;
   const k = wx(p.wc)[1], dia = !!p.dia, foto = (!dia && FOTO[k + '-noche']) || FOTO[k] || FOTO.nube;
   const viento = prom(x => x.v), raf = prom(x => x.r), hum = prom(x => x.h), unoP = ps.length === 1;
-  const sub = S.sel.yo ? (S.yoProv ? provPor(S.yoProv)?.properties.nombre : '') : S.sel.lugar && S.lugar ? S.lugar.sub : S.sel.tipo === 'prov' ? (p.cap || '') : REG_DESC[S.sel.id] || 'todo el país';
+  const sub = S.sel.yo || (p.exacto && puntoBase()?.yo) ? (S.yoProv ? provPor(S.yoProv)?.properties.nombre : '') : S.sel.lugar && S.lugar ? S.lugar.sub : S.sel.tipo === 'prov' ? (p.cap || '') : REG_DESC[S.sel.id] || 'todo el país';
+  const titulo = p.exacto && puntoBase()?.yo && !S.sel.yo ? 'Tu ubicación' : nombreSel();
+  // en una región sin ubicación: rango de temperaturas y dónde hay tormentas, en vez del dato de un solo punto
+  const tormProv = enZona ? listaProv(ps.filter(x => x.wc >= 95).map(x => x.prov)) : '';
+  const llano = ps.filter(x => !(x.el > 2500)), pr = llano.length ? llano : ps;   // la alta montaña no define el rango de la zona
+  const tMin = enZona ? Math.min(...pr.map(x => x.t)) : null, tMax = enZona ? Math.max(...pr.map(x => x.t)) : null;
   let fx = `<div class="foto" style="background-image:url('https://images.unsplash.com/photo-${foto}?auto=format&fit=crop&w=760&h=520&q=62')"></div>`;
   if (['lluvia', 'llovizna', 'tormenta'].includes(k)) { const n = k === 'llovizna' ? 18 : 34; for (let i = 0; i < n; i++) fx += `<i class="gota" style="--x:${(Math.random() * 110 - 5).toFixed(1)}%;--l:${(10 + Math.random() * 14).toFixed(0)}px;--t:${(.6 + Math.random() * .6).toFixed(2)}s;--r:-${(Math.random() * 2).toFixed(2)}s;--o:${(.3 + Math.random() * .5).toFixed(2)};--dx:-${(p.v / 3).toFixed(0)}px"></i>`; }
   if (k === 'tormenta') fx += '<i class="rayo"></i>';
   if (k === 'sol' && dia) fx += '<i class="sol"></i>';
   el.innerHTML = `<div class="fx">${fx}<i class="velo"></i></div>
-    <div class="i-lugar"><svg><use href="#${S.sel.yo ? 'i-loc' : 'i-pin'}"/></svg>${esc(nombreSel())}${sub ? ' · ' + esc(sub) : ''}</div>
-    <div class="i-temp"><b class="num">${n0(p.t)}°</b><span><strong>${esc(wx(p.wc)[0])}</strong><small>Sensación ${n0(p.st)}° · Máx ${n0(p.d[0]?.[3])}° Mín ${n0(p.d[0]?.[4])}°</small></span></div>
+    <div class="i-lugar"><svg><use href="#${S.sel.yo || titulo === 'Tu ubicación' ? 'i-loc' : 'i-pin'}"/></svg>${esc(titulo)}${sub ? ' · ' + esc(sub) : ''}</div>
+    ${enZona ? `<div class="i-temp"><b class="num rango">${n0(tMin)}°<i>a</i>${n0(tMax)}°</b><span><strong>${esc(wx(p.wc)[0])}</strong><small>${tormProv ? 'Tormentas en ' + esc(tormProv) : 'Lo más común en la zona'}</small></span></div>`
+      : `<div class="i-temp"><b class="num">${n0(p.t)}°</b><span><strong>${esc(wx(p.wc)[0])}</strong><small>Sensación ${n0(p.st)}° · Máx ${n0(p.d[0]?.[3])}° Mín ${n0(p.d[0]?.[4])}°</small></span></div>`}
     <div class="i-datos">
       <div><svg><use href="#i-wind"/></svg><b class="num">${n0(viento)}</b><small>km/h viento${unoP ? '' : ' prom.'}</small></div>
       <div><svg><use href="#i-wind"/></svg><b class="num">${n0(raf)}</b><small>km/h ráfagas${unoP ? '' : ' prom.'}</small></div>
@@ -730,6 +817,9 @@ async function satelite(on) {
   if (yo !== satPedido) return;
   if (!satTimer) verSat(satI);
   predecir();
+  // el clima exacto ya calculado se vuelve a validar con la imagen del satélite
+  for (const [, e] of EXACTO) if (e.p && e.p.frio == null) await validarSatelite(e.p);
+  pintarAhora();
   if (!limC) return;
   const colaC = satCuadros.filter(c => !c.pred).reverse();
   const trabC = async () => { while (colaC.length && yo === satPedido) { const c = colaC.shift(); const rc = await pedir(c.t.getTime(), true); if (rc) c.blobCtx = rc.blob; } };
@@ -1214,7 +1304,7 @@ async function iniciar() {
   if (S.lugarUrl) elegirLugar(S.lugarUrl); else encuadrarSel();
   ubicar(false);
   setInterval(refrescar, 15 * 60e3);
-  window.__inicio = { IA: () => IA, anim: () => capaAnim, sat: () => satCuadros.filter(c => !c.pred).map(c => c.t.toISOString()), satTodos: () => satCuadros.length, satLienzo: () => SATV ? SATV[satVis].a : null, S, elegir, irHora, OBS: () => OBS, prox: () => prox24(puntoRef()), compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
+  window.__inicio = { REF: () => { const p = puntoRef(); return p && { exacto: !!p.exacto, t: p.t, wc: p.wc, val: p.validado || "" }; }, IA: () => IA, anim: () => capaAnim, sat: () => satCuadros.filter(c => !c.pred).map(c => c.t.toISOString()), satTodos: () => satCuadros.length, satLienzo: () => SATV ? SATV[satVis].a : null, S, elegir, irHora, OBS: () => OBS, prox: () => prox24(puntoRef()), compartir, provsSel, alertasSel, CLIMA: () => CLIMA, ALERTAS: () => ALERTAS, map: () => map };
 }
 iniciar();
 })();
